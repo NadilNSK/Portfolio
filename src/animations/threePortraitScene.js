@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 const REVEAL_DURATION_MS = 3600;
 const ASSEMBLE_DURATION_MS = 1350;
 const SWEEP_DURATION_MS = 1150;
-const DUST_COUNT = 240;
+const DUST_COUNT = 300;
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const easeInOutSine = (t) => 0.5 * (1 - Math.cos(Math.PI * t));
@@ -149,8 +149,9 @@ const PARTICLE_VERT = `
     // Crisp front interior visibility + gentle silhouette falloff without whitewash blowout.
     float frontVis = smoothstep(-0.28, 0.28, nRot.z);
     float baseAlpha = mix(0.14, 0.68, frontVis) * (0.44 + 0.56 * tone) + sweepBand * 0.22 + cursorGlow * 0.22;
-    // Gently fade bottom edge of bust cleanly into dark hero background above bottom crop (-0.83).
-    float bottomFade = smoothstep(-0.83, -0.61, position.y);
+    // Gently fade bottom edge of bust along a subtle curved arch into existing dark hero background.
+    float edgeArch = -0.82 + 0.14 * pow(clamp(abs(position.x) / 1.05, 0.0, 1.0), 1.6);
+    float bottomFade = smoothstep(edgeArch, edgeArch + 0.22, position.y);
     float revealFade = 1.0 - smoothstep(0.50, 0.92, localT);
 
     v_alpha = clamp(baseAlpha, 0.0, 0.84) * bottomFade * revealFade * mix(0.35, 1.0, easeA);
@@ -213,8 +214,9 @@ const PHOTO_FRAG = `
     vec4 tex = texture2D(u_photoTex, v_uv);
     if (tex.a <= 0.005) discard;
 
-    // Gentle bottom feather matching the dark hero background so bust emerges organically.
-    float bottomFeather = smoothstep(-0.83, -0.61, v_worldPos.y);
+    // Gentle curved bottom feathering matching the dark hero background without rectangular edges.
+    float edgeArch = -0.82 + 0.14 * pow(clamp(abs(v_worldPos.x) / 1.05, 0.0, 1.0), 1.6);
+    float bottomFeather = smoothstep(edgeArch, edgeArch + 0.22, v_worldPos.y);
     float baseAlpha = tex.a * bottomFeather;
 
     if (u_reveal >= 0.9995) {
@@ -254,32 +256,41 @@ const PHOTO_FRAG = `
 `;
 
 const DUST_VERT = `
+  attribute vec3 a_dir;
   attribute float a_seed;
   uniform float u_time;
   uniform float u_pixelRatio;
   uniform float u_opacity;
   varying float v_alpha;
+  varying vec3 v_col;
 
   void main() {
-    vec3 p = position;
-    p.x += sin(u_time * 0.35 + a_seed * 21.0) * 0.05;
-    p.y += mod(u_time * 0.035 + a_seed, 2.0) * 0.06 - 0.03;
+    float phase = fract(u_time * 0.14 + a_seed * 13.7);
+    float travel = (0.015 + phase * 0.11) * (0.65 + 0.55 * fract(a_seed * 29.1));
+    vec3 p = position + a_dir * travel;
+    p.x += sin(u_time * 0.55 + a_seed * 21.0) * 0.016;
+    p.y += cos(u_time * 0.45 + a_seed * 31.0) * 0.014;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-    gl_PointSize = (1.2 + fract(a_seed * 13.7) * 2.0) * u_pixelRatio;
-    v_alpha = (0.14 + 0.18 * sin(u_time * 1.1 + a_seed * 41.0)) * u_opacity;
+    gl_PointSize = (1.1 + fract(a_seed * 17.3) * 1.9) * u_pixelRatio;
+    float lifeFade = sin(phase * 3.14159265);
+    float edgeArch = -0.82 + 0.14 * pow(clamp(abs(p.x) / 1.05, 0.0, 1.0), 1.6);
+    float bottomMask = smoothstep(edgeArch, edgeArch + 0.18, p.y);
+    v_alpha = (0.14 + 0.28 * lifeFade) * u_opacity * bottomMask;
+    v_col = mix(vec3(0.133, 0.773, 0.369), vec3(0.518, 0.800, 0.086), fract(a_seed * 7.3));
   }
 `;
 
 const DUST_FRAG = `
   precision mediump float;
   varying float v_alpha;
+  varying vec3 v_col;
 
   void main() {
     if (v_alpha <= 0.005) discard;
     float r = length(gl_PointCoord - 0.5) * 2.0;
     if (r > 1.0) discard;
-    float a = v_alpha * exp(-r * r * 3.2);
-    gl_FragColor = vec4(vec3(0.486, 0.941, 0.239), a);
+    float a = v_alpha * exp(-r * r * 3.4);
+    gl_FragColor = vec4(v_col, a);
   }
 `;
 
@@ -330,6 +341,32 @@ const OCCLUDER_FRAG = `
     if (a <= 0.01) discard;
 
     gl_FragColor = vec4(0.0627, 0.0627, 0.0627, a);
+  }
+`;
+
+const GLOW_VERT = `
+  varying vec2 v_uv;
+  void main() {
+    v_uv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const GLOW_FRAG = `
+  precision mediump float;
+  uniform float u_opacity;
+  varying vec2 v_uv;
+
+  void main() {
+    if (u_opacity <= 0.005) discard;
+    vec2 d = (v_uv - vec2(0.5, 0.48)) * vec2(2.15, 2.25);
+    float r2 = dot(d, d);
+    if (r2 >= 1.0) discard;
+    float edgeMask = pow(1.0 - r2, 2.4);
+    float core = exp(-r2 * 4.2) * edgeMask;
+    float a = core * 0.16 * u_opacity;
+    vec3 col = mix(vec3(0.082, 0.502, 0.239), vec3(0.518, 0.800, 0.086), exp(-r2 * 6.0));
+    gl_FragColor = vec4(col, a);
   }
 `;
 
@@ -435,6 +472,8 @@ export function createThreePortraitScene(stage, callbacks = {}) {
   let particleMat;
   let photoGeo;
   let photoMat;
+  let glowGeo;
+  let glowMat;
   let dustGeo;
   let dustMat;
   let occluderGroup;
@@ -637,6 +676,9 @@ export function createThreePortraitScene(stage, callbacks = {}) {
       dustMat.uniforms.u_time.value = timeSec;
       dustMat.uniforms.u_opacity.value = (1 - currentReveal) * (reducedMotion ? 0 : assembleProgress);
     }
+    if (glowMat) {
+      glowMat.uniforms.u_opacity.value = (1 - currentReveal * 0.96) * assembleProgress;
+    }
 
     renderer.render(scene, camera);
   };
@@ -745,7 +787,7 @@ export function createThreePortraitScene(stage, callbacks = {}) {
       photoTexture = tex;
       const data = parseParticlesBinary(buffer);
 
-      // 0. 3D dark bust occluder mesh (blocks far-side rear particles for genuine 3D depth)
+      // 0. Depth-only 3D bust occluder mesh (hides far-side particles while keeping canvas background 100% transparent)
       if (occScene) {
         occluderMat = new THREE.ShaderMaterial({
           uniforms: {
@@ -758,7 +800,8 @@ export function createThreePortraitScene(stage, callbacks = {}) {
           },
           vertexShader: OCCLUDER_VERT,
           fragmentShader: OCCLUDER_FRAG,
-          transparent: true,
+          transparent: false,
+          colorWrite: false,
           depthWrite: true,
         });
         occScene.traverse((child) => {
@@ -833,17 +876,45 @@ export function createThreePortraitScene(stage, callbacks = {}) {
       points.renderOrder = 2;
       scene.add(points);
 
-      // 3. Subtle drifting green micro-dust around the bust
+      // 3. Organic silhouette-edge dispersing green particles blending bust into existing hero background
+      const contourIndices = [];
+      for (let i = 0; i < data.count; i++) {
+        const y = data.positions[i * 3 + 1];
+        const nz = data.normals[i * 3 + 2];
+        if (y > -0.74 && Math.abs(nz) < 0.72) {
+          contourIndices.push(i);
+        }
+      }
       const dustPos = new Float32Array(DUST_COUNT * 3);
+      const dustDir = new Float32Array(DUST_COUNT * 3);
       const dustSeed = new Float32Array(DUST_COUNT);
+      const poolLen = contourIndices.length || data.count;
       for (let i = 0; i < DUST_COUNT; i++) {
-        dustPos[i * 3] = (Math.random() - 0.5) * 2.5;
-        dustPos[i * 3 + 1] = (Math.random() - 0.5) * 1.9;
-        dustPos[i * 3 + 2] = (Math.random() - 0.5) * 0.9;
+        const idx = contourIndices.length
+          ? contourIndices[Math.floor((i * 0.61803398875 % 1) * poolLen)]
+          : Math.floor((i / DUST_COUNT) * data.count);
+        const i3 = idx * 3;
+        const px = data.positions[i3];
+        const py = data.positions[i3 + 1];
+        const pz = data.positions[i3 + 2];
+        dustPos[i * 3] = px;
+        dustPos[i * 3 + 1] = py;
+        dustPos[i * 3 + 2] = pz;
+
+        const nx = data.normals[i3];
+        const ny = data.normals[i3 + 1];
+        const dx = nx * 0.7 + (px > 0 ? 0.3 : -0.3);
+        const dy = ny * 0.55 + 0.18;
+        const dz = data.normals[i3 + 2] * 0.25;
+        const inv = 1 / (Math.hypot(dx, dy, dz) || 1);
+        dustDir[i * 3] = dx * inv;
+        dustDir[i * 3 + 1] = dy * inv;
+        dustDir[i * 3 + 2] = dz * inv;
         dustSeed[i] = Math.random();
       }
       dustGeo = new THREE.BufferGeometry();
       dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+      dustGeo.setAttribute('a_dir', new THREE.BufferAttribute(dustDir, 3));
       dustGeo.setAttribute('a_seed', new THREE.BufferAttribute(dustSeed, 1));
       dustMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -859,8 +930,24 @@ export function createThreePortraitScene(stage, callbacks = {}) {
       });
       const dustPoints = new THREE.Points(dustGeo, dustMat);
       dustPoints.frustumCulled = false;
-      dustPoints.renderOrder = 0;
+      dustPoints.renderOrder = 2;
       scene.add(dustPoints);
+
+      // 4. Pure additive WebGL radial bust aura (adds luminous green halo with zero background darkening)
+      glowGeo = new THREE.PlaneGeometry(2.35, 1.9);
+      glowMat = new THREE.ShaderMaterial({
+        uniforms: { u_opacity: { value: reducedMotion ? 1 : 0 } },
+        vertexShader: GLOW_VERT,
+        fragmentShader: GLOW_FRAG,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const glowMesh = new THREE.Mesh(glowGeo, glowMat);
+      glowMesh.position.set(0, 0.06, -0.4);
+      glowMesh.renderOrder = -1;
+      scene.add(glowMesh);
 
       ready = true;
       assembleStart = performance.now();
@@ -955,6 +1042,8 @@ export function createThreePortraitScene(stage, callbacks = {}) {
       particleMat?.dispose();
       photoGeo?.dispose();
       photoMat?.dispose();
+      glowGeo?.dispose();
+      glowMat?.dispose();
       dustGeo?.dispose();
       dustMat?.dispose();
       occluderGroup?.traverse((child) => { if (child.isMesh) child.geometry?.dispose(); });

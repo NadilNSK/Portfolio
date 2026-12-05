@@ -31,24 +31,9 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        overflow: hidden;
+        background: transparent;
+        overflow: visible;
         --reveal-progress: 0;
-      }
-      .bg-glow {
-        position: absolute;
-        inset: 4% 6%;
-        z-index: 1;
-        border-radius: 50%;
-        pointer-events: none;
-        background: radial-gradient(
-          circle at 50% 48%,
-          rgba(34, 197, 94, 0.18) 0%,
-          rgba(21, 128, 61, 0.11) 38%,
-          rgba(22, 101, 52, 0.05) 64%,
-          transparent 82%
-        );
-        filter: blur(28px);
-        opacity: calc(1 - var(--reveal-progress, 0) * 0.96);
       }
       canvas {
         position: relative;
@@ -56,19 +41,8 @@
         display: block;
         width: 100%;
         height: 100%;
+        background: transparent;
         pointer-events: none;
-        -webkit-mask-image: radial-gradient(ellipse 94% 94% at 50% 48%, #000 72%, rgba(0, 0, 0, 0.5) 89%, transparent 100%);
-        mask-image: radial-gradient(ellipse 94% 94% at 50% 48%, #000 72%, rgba(0, 0, 0, 0.5) 89%, transparent 100%);
-      }
-      .film-grain {
-        position: absolute;
-        inset: 0;
-        z-index: 3;
-        pointer-events: none;
-        opacity: 0.026;
-        -webkit-mask-image: radial-gradient(ellipse 95% 95% at 50% 50%, #000 62%, transparent 98%);
-        mask-image: radial-gradient(ellipse 95% 95% at 50% 50%, #000 62%, transparent 98%);
-        background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
       }
       .loading {
         position: absolute;
@@ -138,8 +112,6 @@
   </head>
   <body>
     <div class="stage" id="stage">
-      <div class="bg-glow" aria-hidden="true"></div>
-      <div class="film-grain" aria-hidden="true"></div>
       <div class="loading" id="loading">
         <svg viewBox="0 0 96 96">
           <circle class="ring-track" cx="48" cy="48" r="38" />
@@ -399,7 +371,7 @@
       if (occGroup) {
         occMat = new THREE.ShaderMaterial({
           uniforms: { u_assemble: { value: 0 }, u_reveal: { value: 0 }, u_headYaw: { value: 0 }, u_headPitch: { value: 0 }, u_neckPivotY: { value: neckPivotY } },
-          vertexShader: OCC_VERT, fragmentShader: OCC_FRAG, transparent: true, depthWrite: true,
+          vertexShader: OCC_VERT, fragmentShader: OCC_FRAG, transparent: false, colorWrite: false, depthWrite: true,
         });
         occGroup.traverse((c) => { if (c.isMesh) { c.material = occMat; c.renderOrder = 0; c.frustumCulled = false; } });
         scene.add(occGroup);

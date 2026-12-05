@@ -110,10 +110,6 @@ export default function InteractivePortrait({ alt }) {
         aria-label={alt}
         style={{ '--reveal-progress': 0 }}
       >
-        <div className="portrait-bg-glow" aria-hidden="true" />
-
-        <div className="portrait-film-grain" aria-hidden="true" />
-
         {!isLoaded && !hasError && (
           <div className="portrait-loading" aria-live="polite">
             <svg className="portrait-loading-ring" viewBox="0 0 96 96" aria-hidden="true">
