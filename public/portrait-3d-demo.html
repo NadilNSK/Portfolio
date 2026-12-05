@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>Nadil Nandinu — 3D Green Particle Portrait Demo</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        min-height: 100svh;
+        background: #101010;
+        color: #ffffff;
+        font-family: 'Poppins', sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        gap: 16px;
+        overflow-x: hidden;
+      }
+      .stage {
+        position: relative;
+        width: min(92vw, 720px);
+        aspect-ratio: 1200 / 896;
+        container-type: inline-size;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        --reveal-progress: 0;
+      }
+      .bg-glow {
+        position: absolute;
+        inset: 4% 6%;
+        z-index: 1;
+        border-radius: 50%;
+        pointer-events: none;
+        background: radial-gradient(
+          circle at 50% 48%,
+          rgba(34, 197, 94, 0.18) 0%,
+          rgba(21, 128, 61, 0.11) 38%,
+          rgba(22, 101, 52, 0.05) 64%,
+          transparent 82%
+        );
+        filter: blur(28px);
+        opacity: calc(1 - var(--reveal-progress, 0) * 0.96);
+      }
+      canvas {
+        position: relative;
+        z-index: 2;
+        display: block;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        -webkit-mask-image: radial-gradient(ellipse 94% 94% at 50% 48%, #000 72%, rgba(0, 0, 0, 0.5) 89%, transparent 100%);
+        mask-image: radial-gradient(ellipse 94% 94% at 50% 48%, #000 72%, rgba(0, 0, 0, 0.5) 89%, transparent 100%);
+      }
+      .film-grain {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        pointer-events: none;
+        opacity: 0.026;
+        -webkit-mask-image: radial-gradient(ellipse 95% 95% at 50% 50%, #000 62%, transparent 98%);
+        mask-image: radial-gradient(ellipse 95% 95% at 50% 50%, #000 62%, transparent 98%);
+        background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+      .loading {
+        position: absolute;
+        inset: 0;
+        z-index: 4;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at 50% 50%, rgba(16, 20, 18, 0.75), rgba(16, 16, 16, 0.92));
+      }
+      .loading.is-hidden { display: none; }
+      .loading svg { width: 88px; height: 88px; transform: rotate(-90deg); }
+      .ring-track { fill: none; stroke: rgba(124, 240, 61, 0.15); stroke-width: 3; }
+      .ring-progress {
+        fill: none;
+        stroke: #7cf03d;
+        stroke-width: 3.2;
+        stroke-linecap: round;
+        filter: drop-shadow(0 0 6px rgba(124, 240, 61, 0.8));
+      }
+      .pct {
+        position: absolute;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #a3e635;
+      }
+      .toggle-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        min-height: 40px;
+        padding: 9px 22px;
+        border-radius: 999px;
+        background: rgba(16, 20, 24, 0.9);
+        border: 1px solid rgba(132, 204, 22, 0.38);
+        color: #e6f4ea;
+        font-family: inherit;
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: transform 0.22s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+      }
+      .toggle-btn:hover:not(:disabled) {
+        transform: translateY(-1px) scale(1.03);
+        border-color: rgba(124, 240, 61, 0.8);
+        box-shadow: 0 0 18px rgba(124, 240, 61, 0.28);
+      }
+      .toggle-btn:disabled { opacity: 0.55; cursor: default; }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #84cc16;
+        box-shadow: 0 0 8px #7cf03d;
+      }
+    </style>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.187.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.187.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div class="stage" id="stage">
+      <div class="bg-glow" aria-hidden="true"></div>
+      <div class="film-grain" aria-hidden="true"></div>
+      <div class="loading" id="loading">
+        <svg viewBox="0 0 96 96">
+          <circle class="ring-track" cx="48" cy="48" r="38" />
+          <circle class="ring-progress" id="ring" cx="48" cy="48" r="38" />
+        </svg>
+        <span class="pct" id="pct">0%</span>
+      </div>
+    </div>
+
+    <button type="button" class="toggle-btn" id="toggle" disabled aria-pressed="false">
+      <span class="dot"></span>
+      <span id="label">REVEAL</span>
+    </button>
+
+    <script type="module">
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+      const stage = document.getElementById('stage');
+      const loadingEl = document.getElementById('loading');
+      const ringEl = document.getElementById('ring');
+      const pctEl = document.getElementById('pct');
+      const toggleBtn = document.getElementById('toggle');
+      const labelEl = document.getElementById('label');
+
+      const CIRC = 2 * Math.PI * 38;
+      ringEl.style.strokeDasharray = String(CIRC);
+      ringEl.style.strokeDashoffset = String(CIRC);
+
+      const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+      const easeInOutSine = (t) => 0.5 * (1 - Math.cos(Math.PI * t));
+
+      const PARTICLE_VERT = `
+        attribute vec3 a_normal;
+        attribute float a_warmLime, a_rand, a_bright, a_size, a_headWeight;
+        attribute vec2 a_photoUv;
+        uniform float u_time, u_pixelRatio, u_pointScale, u_assemble, u_sweep, u_reveal, u_headYaw, u_headPitch, u_neckPivotY, u_cursorActive, u_reducedMotion;
+        uniform vec2 u_cursorWorld;
+        uniform sampler2D u_photoTex;
+        varying vec3 v_color;
+        varying float v_alpha, v_revealLocal;
+        void main() {
+          float still = 1.0 - u_reducedMotion;
+          float yaw = u_headYaw * a_headWeight;
+          float pitch = u_headPitch * a_headWeight;
+          vec3 p = position - vec3(0.0, u_neckPivotY, 0.0);
+          float cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch);
+          vec3 pYaw = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+          vec3 pRot = vec3(pYaw.x, pYaw.y * cp - pYaw.z * sp, pYaw.y * sp + pYaw.z * cp) + vec3(0.0, u_neckPivotY, 0.0);
+          vec3 nYaw = vec3(a_normal.x * cy + a_normal.z * sy, a_normal.y, -a_normal.x * sy + a_normal.z * cy);
+          vec3 nRot = normalize(vec3(nYaw.x, nYaw.y * cp - nYaw.z * sp, nYaw.y * sp + nYaw.z * cp));
+          float angle = a_rand * 6.2831853 + (1.0 - u_assemble) * 2.4;
+          float ringR = 0.37 + (fract(a_rand * 17.31) - 0.5) * 0.03;
+          vec3 ringPos = vec3(cos(angle) * ringR, sin(angle) * ringR + 0.04, (a_rand - 0.5) * 0.14);
+          float delay = a_rand * 0.28 + clamp((position.y + 1.0) * 0.5, 0.0, 1.0) * 0.12;
+          float easeA = 1.0 - pow(1.0 - clamp((u_assemble - delay) / max(0.01, 1.0 - delay), 0.0, 1.0), 3.0);
+          vec3 drift = vec3(sin(u_time * 0.9 + a_rand * 31.4), cos(u_time * 0.78 + a_rand * 47.1), sin(u_time * 0.65 + a_rand * 19.7)) * (0.0036 * still);
+          vec2 toC = pRot.xy - u_cursorWorld;
+          float distC = length(toC);
+          float defl = exp(-distC * distC * 7.5) * u_cursorActive * still;
+          vec3 cDeflect = vec3((distC > 0.0005 ? toC / distC : vec2(0.0)) * 0.024 * defl, defl * 0.018);
+          vec3 sculptedPos = mix(ringPos, pRot + drift + cDeflect, easeA);
+          float bandY = mix(-1.08, 1.18, u_reveal);
+          float localT = clamp((bandY - sculptedPos.y + 0.17) / 0.34 + (a_rand - 0.5) * 0.06, 0.0, 1.0) * step(0.0001, u_reveal);
+          if (u_reveal >= 0.9999) localT = 1.0;
+          v_revealLocal = localT;
+          vec3 finalPos = mix(sculptedPos, vec3(position.x, position.y, 0.0), smoothstep(0.0, 0.65, localT));
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(finalPos, 1.0);
+          float keyLight = clamp(dot(nRot, normalize(vec3(-0.30, 0.48, 0.82))), 0.0, 1.0);
+          float fillFront = clamp(dot(nRot, normalize(vec3(0.18, 0.22, 0.96))), 0.0, 1.0);
+          float rimLight = pow(clamp(1.0 - abs(nRot.z), 0.0, 1.0), 2.1);
+          float cursorGlow = exp(-distC * distC * 5.2) * u_cursorActive * (1.0 - localT);
+          float sweepBand = (u_sweep > 0.0 && u_sweep < 1.0) ? exp(-pow(((finalPos.x * 0.45 + finalPos.y * 0.85) - mix(-1.25, 1.25, u_sweep)) / 0.20, 2.0)) * sin(u_sweep * 3.14159265) : 0.0;
+          float tone = clamp(a_bright * 0.62 + keyLight * 0.22 + fillFront * 0.14 + rimLight * 0.22 + cursorGlow * 0.34 + sweepBand * 0.38, 0.0, 1.0);
+          float warm = clamp(a_warmLime + fillFront * 0.08 + rimLight * 0.14 + cursorGlow * 0.25 + sweepBand * 0.25, 0.0, 1.0);
+          vec3 g = mix(mix(vec3(0.086,0.396,0.204), vec3(0.082,0.502,0.239), smoothstep(0.0,0.38,tone)),
+                       mix(vec3(0.082,0.502,0.239), vec3(0.133,0.773,0.369), smoothstep(0.24,0.66,tone)), smoothstep(0.16,0.52,tone));
+          g = mix(g, mix(vec3(0.133,0.773,0.369), vec3(0.518,0.800,0.086), smoothstep(0.42,0.82,tone)), smoothstep(0.36,0.86, warm*0.62+tone*0.48));
+          g = mix(g, mix(vec3(0.518,0.800,0.086), vec3(0.639,0.902,0.208), smoothstep(0.74,1.0,tone)), smoothstep(0.68,1.0, tone*0.65+warm*0.38));
+          vec4 photoSample = texture2D(u_photoTex, a_photoUv);
+          float spark = sin(localT * 3.14159265) * (0.5 + 0.5 * sin(a_rand * 91.0 + u_time * 9.0));
+          v_color = mix(mix(g, vec3(0.84, 1.0, 0.72), spark * 0.45), photoSample.rgb, smoothstep(0.08, 0.58, localT));
+          float frontVis = smoothstep(-0.28, 0.28, nRot.z);
+          float baseAlpha = mix(0.14, 0.68, frontVis) * (0.44 + 0.56 * tone) + sweepBand * 0.22 + cursorGlow * 0.22;
+          v_alpha = clamp(baseAlpha, 0.0, 0.84) * smoothstep(-0.83, -0.61, position.y) * (1.0 - smoothstep(0.50, 0.92, localT)) * mix(0.35, 1.0, easeA);
+          gl_PointSize = clamp((1.35 + a_size * 2.45) * u_pointScale * u_pixelRatio * (1.0 + 0.07 * sin(u_time * 1.4 + a_rand * 25.13) * still * (1.0 - localT)), 1.15, 9.5);
+        }
+      `;
+      const PARTICLE_FRAG = `
+        precision mediump float;
+        varying vec3 v_color;
+        varying float v_alpha, v_revealLocal;
+        void main() {
+          if (v_alpha <= 0.005) discard;
+          float r = length(gl_PointCoord - 0.5) * 2.0;
+          if (r > 1.0) discard;
+          float a = v_alpha * exp(-r * r * mix(3.8, 5.6, v_revealLocal)) * smoothstep(1.0, 0.65, r);
+          gl_FragColor = vec4(v_color, a);
+        }
+      `;
+      const PHOTO_VERT = `
+        varying vec2 v_uv;
+        varying vec3 v_worldPos;
+        void main() {
+          v_uv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          v_worldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `;
+      const PHOTO_FRAG = `
+        precision mediump float;
+        uniform sampler2D u_photoTex;
+        uniform float u_reveal, u_photoAspect;
+        varying vec2 v_uv;
+        varying vec3 v_worldPos;
+        float hash21(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.5); return fract(p.x * p.y); }
+        void main() {
+          if (u_reveal <= 0.0005) discard;
+          vec4 tex = texture2D(u_photoTex, v_uv);
+          if (tex.a <= 0.005) discard;
+          float baseAlpha = tex.a * smoothstep(-0.83, -0.61, v_worldPos.y);
+          if (u_reveal >= 0.9995) { gl_FragColor = vec4(tex.rgb, baseAlpha); return; }
+          float cellsY = 38.0, cellsX = cellsY * u_photoAspect;
+          vec2 gridUv = v_uv * vec2(cellsX, cellsY);
+          vec2 cellId = floor(gridUv), cellLocal = fract(gridUv) - 0.5;
+          float cellWorldY = ((cellId.y + 0.5) / cellsY) * 2.0 - 1.0;
+          float bandY = mix(-1.08, 1.18, u_reveal);
+          float cellT = clamp((bandY - cellWorldY + 0.17) / 0.34 + (hash21(cellId) - 0.5) * 0.16, 0.0, 1.0);
+          float openR = smoothstep(0.06, 0.92, cellT) * 0.76;
+          float mask = 1.0 - smoothstep(openR - 0.06, openR + 0.02, length(cellLocal));
+          gl_FragColor = vec4(tex.rgb, baseAlpha * mask);
+        }
+      `;
+      const OCC_VERT = `
+        uniform float u_headYaw, u_headPitch, u_neckPivotY;
+        varying float v_worldY;
+        void main() {
+          float yPx = 448.0 - position.y * 448.0;
+          float tN = clamp((yPx - 470.0) / 140.0, 0.0, 1.0);
+          float sN = tN * tN * (3.0 - 2.0 * tN);
+          float hw = 1.0 - 0.80 * sN;
+          if (yPx < 555.0 && position.z < -0.10) hw = max(hw, 0.85);
+          float yaw = u_headYaw * hw, pitch = u_headPitch * hw;
+          vec3 p = position - vec3(0.0, u_neckPivotY, 0.0);
+          float cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch);
+          vec3 py = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+          vec3 pr = vec3(py.x, py.y * cp - py.z * sp, py.y * sp + py.z * cp) + vec3(0.0, u_neckPivotY, 0.0);
+          v_worldY = pr.y;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(pr, 1.0);
+        }
+      `;
+      const OCC_FRAG = `
+        precision mediump float;
+        uniform float u_assemble, u_reveal;
+        varying float v_worldY;
+        void main() {
+          float bandY = mix(-1.08, 1.18, u_reveal);
+          float localT = clamp((bandY - v_worldY + 0.17) / 0.34, 0.0, 1.0) * step(0.0001, u_reveal);
+          if (u_reveal >= 0.9999) discard;
+          float a = 0.94 * smoothstep(0.55, 0.96, u_assemble) * (1.0 - smoothstep(0.05, 0.45, localT)) * smoothstep(-0.83, -0.61, v_worldY);
+          if (a <= 0.01) discard;
+          gl_FragColor = vec4(0.0627, 0.0627, 0.0627, a);
+        }
+      `;
+
+      const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.setClearColor(0x000000, 0);
+      stage.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.OrthographicCamera(-1.2, 1.2, 0.9, -0.9, 0.1, 20);
+      camera.position.set(0, 0.085, 5);
+      camera.lookAt(0, 0.085, 0);
+
+      let halfH = 0.915, aspect = 1200 / 896;
+      let particleMat, photoMat;
+      const resize = () => {
+        const rect = stage.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(rect.width, rect.height, false);
+        aspect = rect.width / rect.height;
+        halfH = Math.max(0.915, 1.14 / Math.max(0.5, aspect));
+        camera.left = -halfH * aspect;
+        camera.right = halfH * aspect;
+        camera.top = halfH;
+        camera.bottom = -halfH;
+        camera.updateProjectionMatrix();
+        if (particleMat) {
+          particleMat.uniforms.u_pixelRatio.value = dpr;
+          particleMat.uniforms.u_pointScale.value = Math.max(0.55, rect.height / 540);
+        }
+      };
+
+      const setProgress = (p) => {
+        ringEl.style.strokeDashoffset = String(CIRC * (1 - p));
+        pctEl.textContent = `${Math.round(p * 100)}%`;
+      };
+
+      const res = await fetch('./portrait/particles.bin');
+      const total = Number(res.headers.get('Content-Length') || 0);
+      const reader = res.body.getReader();
+      const chunks = [];
+      let loaded = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.byteLength;
+        if (total) setProgress(Math.min(0.88, (loaded / total) * 0.88));
+      }
+      const binBuf = new Uint8Array(loaded);
+      let offB = 0;
+      for (const c of chunks) { binBuf.set(c, offB); offB += c.byteLength; }
+
+      const [tex, occScene] = await Promise.all([
+        new Promise((resolve, reject) => {
+          new THREE.TextureLoader().load('./portrait/portrait-cutout.png', (t) => {
+            t.colorSpace = THREE.SRGBColorSpace;
+            resolve(t);
+          }, undefined, reject);
+        }),
+        new Promise((resolve) => {
+          new GLTFLoader().load('./portrait/bust-occluder.glb', (g) => resolve(g.scene), undefined, () => resolve(null));
+        }),
+      ]);
+      setProgress(1);
+
+      const view = new DataView(binBuf.buffer);
+      const version = view.getUint32(4, true);
+      const count = view.getUint32(8, true);
+      const photoAspect = view.getFloat32(12, true);
+      const photoShiftX = view.getFloat32(16, true);
+      const neckPivotY = view.getFloat32(20, true);
+      const pos = new Float32Array(count * 3);
+      const norm = new Float32Array(count * 3);
+      const warmLime = new Float32Array(count);
+      const rand = new Float32Array(count);
+      const bright = new Float32Array(count);
+      const size = new Float32Array(count);
+      const hw = new Float32Array(count);
+      const puv = new Float32Array(count * 2);
+      for (let i = 0, o = 32; i < count; i++, o += 24) {
+        pos[i*3] = view.getFloat32(o, true); pos[i*3+1] = view.getFloat32(o+4, true); pos[i*3+2] = view.getFloat32(o+8, true);
+        norm[i*3] = view.getInt8(o+12)/127; norm[i*3+1] = view.getInt8(o+13)/127; norm[i*3+2] = view.getInt8(o+14)/127;
+        const bVal = view.getUint8(o+17)/255;
+        warmLime[i] = version >= 2 ? view.getUint8(o+15)/255 : bVal;
+        rand[i] = view.getUint8(o+16)/255; bright[i] = bVal; size[i] = view.getUint8(o+18)/255; hw[i] = view.getUint8(o+19)/255;
+        puv[i*2] = view.getUint16(o+20, true)/65535; puv[i*2+1] = 1 - view.getUint16(o+22, true)/65535;
+      }
+
+      let occMat = null, occGroup = occScene;
+      if (occGroup) {
+        occMat = new THREE.ShaderMaterial({
+          uniforms: { u_assemble: { value: 0 }, u_reveal: { value: 0 }, u_headYaw: { value: 0 }, u_headPitch: { value: 0 }, u_neckPivotY: { value: neckPivotY } },
+          vertexShader: OCC_VERT, fragmentShader: OCC_FRAG, transparent: true, depthWrite: true,
+        });
+        occGroup.traverse((c) => { if (c.isMesh) { c.material = occMat; c.renderOrder = 0; c.frustumCulled = false; } });
+        scene.add(occGroup);
+      }
+
+      photoMat = new THREE.ShaderMaterial({
+        uniforms: { u_photoTex: { value: tex }, u_reveal: { value: 0 }, u_photoAspect: { value: photoAspect } },
+        vertexShader: PHOTO_VERT, fragmentShader: PHOTO_FRAG, transparent: true, depthTest: false, depthWrite: false,
+      });
+      const photoMesh = new THREE.Mesh(new THREE.PlaneGeometry(2 * photoAspect, 2), photoMat);
+      photoMesh.position.set(photoShiftX, 0, -0.05);
+      photoMesh.renderOrder = 1;
+      scene.add(photoMesh);
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('a_normal', new THREE.BufferAttribute(norm, 3));
+      geo.setAttribute('a_warmLime', new THREE.BufferAttribute(warmLime, 1));
+      geo.setAttribute('a_rand', new THREE.BufferAttribute(rand, 1));
+      geo.setAttribute('a_bright', new THREE.BufferAttribute(bright, 1));
+      geo.setAttribute('a_size', new THREE.BufferAttribute(size, 1));
+      geo.setAttribute('a_headWeight', new THREE.BufferAttribute(hw, 1));
+      geo.setAttribute('a_photoUv', new THREE.BufferAttribute(puv, 2));
+
+      particleMat = new THREE.ShaderMaterial({
+        uniforms: {
+          u_time: { value: 0 }, u_pixelRatio: { value: 1 }, u_pointScale: { value: 1 },
+          u_assemble: { value: 0 }, u_sweep: { value: 0 }, u_reveal: { value: 0 },
+          u_headYaw: { value: 0 }, u_headPitch: { value: 0 }, u_neckPivotY: { value: neckPivotY },
+          u_cursorWorld: { value: new THREE.Vector2(0, 0) }, u_cursorActive: { value: 0 },
+          u_reducedMotion: { value: 0 }, u_photoTex: { value: tex },
+        },
+        vertexShader: PARTICLE_VERT, fragmentShader: PARTICLE_FRAG,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      const pts = new THREE.Points(geo, particleMat);
+      pts.frustumCulled = false;
+      pts.renderOrder = 2;
+      scene.add(pts);
+
+      loadingEl.classList.add('is-hidden');
+      toggleBtn.disabled = false;
+      resize();
+      window.addEventListener('resize', resize);
+
+      let isRevealed = false, revealStart = 0, revealDur = 0, revealing = false, startRev = 0, targetRev = 0, curRev = 0;
+      let assembleStart = performance.now(), assembleP = 0, sweepStart = 0, sweepP = 0, sweepOn = false;
+      let hasMoved = false, pnx = 0, pny = 0, yaw = 0, pitch = 0, cwx = 0, cwy = 0, ca = 0, cat = 0;
+
+      window.addEventListener('pointermove', (e) => {
+        const r = stage.getBoundingClientRect();
+        hasMoved = true;
+        pnx = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
+        pny = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
+        cat = 1;
+      }, { passive: true });
+      document.addEventListener('pointerleave', () => { pnx = 0; pny = 0; cat = 0; });
+
+      toggleBtn.addEventListener('click', () => {
+        isRevealed = !isRevealed;
+        toggleBtn.setAttribute('aria-pressed', String(isRevealed));
+        labelEl.textContent = isRevealed ? 'BACK TO DOTS' : 'REVEAL';
+        startRev = curRev;
+        targetRev = isRevealed ? 1 : 0;
+        revealStart = performance.now();
+        revealDur = Math.max(400, Math.abs(targetRev - curRev) * 3600);
+        revealing = true;
+      });
+
+      const tick = (now) => {
+        if (assembleP < 1) {
+          assembleP = clamp01((now - assembleStart) / 1350);
+          if (assembleP >= 1 && !sweepOn) { sweepOn = true; sweepStart = now; }
+        }
+        if (sweepOn && sweepP < 1) sweepP = clamp01((now - sweepStart) / 1150);
+        if (revealing) {
+          const rt = clamp01((now - revealStart) / revealDur);
+          curRev = startRev + (targetRev - startRev) * easeInOutSine(rt);
+          if (rt >= 1) { curRev = targetRev; revealing = false; }
+        }
+        stage.style.setProperty('--reveal-progress', curRev.toFixed(4));
+        const allow = targetRev === 0 && !revealing && curRev < 0.02;
+        const ty = allow ? (hasMoved ? pnx * 0.49 : Math.sin(now * 0.00062) * 0.12) : 0;
+        const tp = allow ? (hasMoved ? pny * 0.19 : Math.cos(now * 0.00045) * 0.045) : 0;
+        yaw += (ty - yaw) * 0.085;
+        pitch += (tp - pitch) * 0.085;
+        ca += ((allow ? cat : 0) - ca) * 0.1;
+        cwx += (pnx * halfH * aspect - cwx) * 0.16;
+        cwy += (0.085 - pny * halfH - cwy) * 0.16;
+        particleMat.uniforms.u_time.value = now * 0.001;
+        particleMat.uniforms.u_assemble.value = assembleP;
+        particleMat.uniforms.u_sweep.value = sweepP;
+        particleMat.uniforms.u_reveal.value = curRev;
+        particleMat.uniforms.u_headYaw.value = yaw;
+        particleMat.uniforms.u_headPitch.value = pitch;
+        particleMat.uniforms.u_cursorWorld.value.set(cwx, cwy);
+        particleMat.uniforms.u_cursorActive.value = ca;
+        particleMat.depthTest = assembleP > 0.72;
+        if (occMat && occGroup) {
+          occGroup.visible = assembleP > 0.55 && curRev < 0.999;
+          occMat.uniforms.u_assemble.value = assembleP;
+          occMat.uniforms.u_reveal.value = curRev;
+          occMat.uniforms.u_headYaw.value = yaw;
+          occMat.uniforms.u_headPitch.value = pitch;
+          occMat.depthWrite = assembleP > 0.72;
+        }
+        photoMat.uniforms.u_reveal.value = curRev;
+        renderer.render(scene, camera);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    </script>
+  </body>
+</html>

@@ -12,11 +12,10 @@ export const heroData = {
   description: "Computing and Information Systems undergraduate at Sabaragamuwa University of Sri Lanka, focused on full-stack development, AI integration, and responsive UI/UX.",
   cvUrl: '/nadil-nandinu-cv.pdf',
   cvFilename: 'Nadil-Nandinu-CV.pdf',
-  roles: [
-    { text: " Frontend Developer", i: 4 },
-    { text: " Programmer", i: 3 },
-    { text: " Designer", i: 2 },
-    { text: " Software Developer", i: 1 }
+  jobTitles: [
+    'Developer',
+    'Software Engineer',
+    'Full Stack Developer'
   ],
   socials: [
     { icon: "bx bxl-github", link: "https://github.com/NadilNSK" },

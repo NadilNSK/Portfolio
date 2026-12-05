@@ -1,151 +1,163 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+
+const RING_RADIUS = 38;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export default function InteractivePortrait({ alt }) {
-  const imageRef = useRef(null);
-  const canvasRef = useRef(null);
-  const hostRef = useRef(null);
+  const stageRef = useRef(null);
+  const controllerRef = useRef(null);
+  const desiredRevealedRef = useRef(false);
+
+  const [loadProgress, setLoadProgress] = useState(0);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [isRevealed, setIsRevealed] = useState(false);
+  const [hasError, setHasError] = useState(false);
 
   useEffect(() => {
-    const image = imageRef.current;
-    const canvas = canvasRef.current;
-    const host = hostRef.current;
+    const stage = stageRef.current;
+    if (!stage) return;
+
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
-    let controller;
-    let loading;
     let cancelled = false;
-    let failed = false;
-    let inside = false;
-    let hoverSession = 0;
-    let point;
-    let tap;
-    let suppressSyntheticClickUntil = 0;
-    const enabled = () => !preference.matches && !cancelled;
-    const ensureController = () => {
-      if (!enabled() || failed) return Promise.resolve(null);
-      if (controller?.disposed) controller = undefined;
-      if (controller) return Promise.resolve(controller);
-      if (loading) return loading;
-      loading = (async () => {
-        try {
-          const { createPortraitPixels } = await import('../animations/portraitPixels.js');
-          if (!enabled()) return null;
-          await image.decode();
-          if (!enabled()) return null;
-          controller = createPortraitPixels(image, canvas, host);
-          return controller;
-        } catch {
-          failed = true;
-          controller?.dispose();
-          canvas.hidden = true;
-          return null;
-        } finally { loading = undefined; }
-      })();
-      return loading;
-    };
-    const enter = async event => {
-      if (event.pointerType !== 'mouse' || !enabled()) return;
-      inside = true;
-      const session = ++hoverSession;
-      point = { clientX: event.clientX, clientY: event.clientY };
-      const effect = await ensureController();
-      // Loading after leave never activates an obsolete hover session.
-      if (effect && enabled() && inside && session === hoverSession) effect.enter(point);
-    };
-    const move = event => {
-      if (tap && event.pointerId === tap.id && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 10) tap = undefined;
-      if (event.pointerType !== 'mouse' || !inside || !enabled()) return;
-      point = { clientX: event.clientX, clientY: event.clientY };
-      controller?.move(point);
-    };
-    const leave = () => {
-      inside = false;
-      hoverSession++;
-      tap = undefined;
-      controller?.leave();
-    };
-    const activate = async target => {
-      const effect = await ensureController();
-      if (!effect || !enabled()) return;
-      effect.enter(target);
-      // Each completed tap/key activation is its own interaction session.
-      effect.leave();
-    };
-    const down = event => {
-      if (!enabled() || !event.isPrimary || !['touch', 'pen'].includes(event.pointerType)) return;
-      tap = { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), scroll: window.scrollY };
-    };
-    const up = event => {
-      const start = tap;
-      tap = undefined;
-      if (!start || start.id !== event.pointerId || !enabled()) return;
-      if (performance.now() - start.at > 500 || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10 || Math.abs(window.scrollY - start.scroll) > 6) return;
-      suppressSyntheticClickUntil = performance.now() + 350;
-      activate({ clientX: event.clientX, clientY: event.clientY });
-    };
-    const cancelTap = () => { tap = undefined; };
-    const key = event => {
-      if (!enabled() || event.repeat || !['Enter', ' '].includes(event.key)) return;
-      event.preventDefault();
-      suppressSyntheticClickUntil = performance.now() + 350;
-      const bounds = host.getBoundingClientRect();
-      activate({ clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 });
-    };
-    const click = event => {
-      // Assistive technology can activate a role=button using a zero-detail click
-      // without pointer/keyboard events. Ordinary pointer clicks already ran above.
-      if (!enabled() || event.detail !== 0 || performance.now() < suppressSyntheticClickUntil) return;
-      const bounds = host.getBoundingClientRect();
-      activate({ clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 });
-    };
-    const changed = () => {
-      host.tabIndex = enabled() ? 0 : -1;
-      host.setAttribute('aria-disabled', String(!enabled()));
-      host.title = finePointer.matches ? 'Hover to scatter pixels; hover again to restore. Enter or Space also works.' : 'Tap to scatter pixels; tap again to restore.';
-      if (!enabled()) {
-        inside = false;
-        hoverSession++;
-        tap = undefined;
-        controller?.dispose();
-        controller = undefined;
+    let controller = null;
+
+    const init = async () => {
+      try {
+        const { createThreePortraitScene } = await import('../animations/threePortraitScene.js');
+        if (cancelled) return;
+
+        controller = createThreePortraitScene(stage, {
+          onProgress: (p) => {
+            if (!cancelled) setLoadProgress(p);
+          },
+          onLoaded: () => {
+            if (!cancelled) {
+              setLoadProgress(1);
+              setIsLoaded(true);
+            }
+          },
+          onError: () => {
+            if (!cancelled) setHasError(true);
+          },
+        });
+
+        if (!controller) {
+          if (!cancelled) setHasError(true);
+          return;
+        }
+
+        controller.setReducedMotion(preference.matches);
+        controllerRef.current = controller;
+        if (desiredRevealedRef.current) {
+          controller.setRevealed(true);
+        }
+      } catch {
+        if (!cancelled) setHasError(true);
       }
     };
-    changed();
-    host.addEventListener('pointerenter', enter);
-    host.addEventListener('pointermove', move, { passive: true });
-    host.addEventListener('pointerleave', leave);
-    host.addEventListener('pointerdown', down, { passive: true });
-    host.addEventListener('pointerup', up, { passive: true });
-    host.addEventListener('pointercancel', cancelTap, { passive: true });
-    host.addEventListener('keydown', key);
-    host.addEventListener('click', click);
-    preference.addEventListener('change', changed);
-    finePointer.addEventListener('change', changed);
+
+    init();
+
+    const trackTarget = stage.closest('.home') || stage;
+
+    const onMotionChange = () => {
+      controllerRef.current?.setReducedMotion(preference.matches);
+    };
+
+    const onPointerMove = (event) => {
+      if (event.pointerType && event.pointerType !== 'mouse') return;
+      controllerRef.current?.setPointer(event.clientX, event.clientY);
+    };
+
+    const onPointerLeave = () => {
+      controllerRef.current?.clearPointer();
+    };
+
+    preference.addEventListener('change', onMotionChange);
+    trackTarget.addEventListener('pointermove', onPointerMove, { passive: true });
+    trackTarget.addEventListener('pointerleave', onPointerLeave);
+    document.documentElement.addEventListener('pointerleave', onPointerLeave);
+    window.addEventListener('blur', onPointerLeave);
+
     return () => {
       cancelled = true;
-      hoverSession++;
-      tap = undefined;
+      preference.removeEventListener('change', onMotionChange);
+      trackTarget.removeEventListener('pointermove', onPointerMove);
+      trackTarget.removeEventListener('pointerleave', onPointerLeave);
+      document.documentElement.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('blur', onPointerLeave);
+      controllerRef.current = null;
       controller?.dispose();
-      host.removeEventListener('pointerenter', enter);
-      host.removeEventListener('pointermove', move);
-      host.removeEventListener('pointerleave', leave);
-      host.removeEventListener('pointerdown', down);
-      host.removeEventListener('pointerup', up);
-      host.removeEventListener('pointercancel', cancelTap);
-      host.removeEventListener('keydown', key);
-      host.removeEventListener('click', click);
-      preference.removeEventListener('change', changed);
-      finePointer.removeEventListener('change', changed);
     };
   }, []);
 
+  const handleToggle = () => {
+    const next = !isRevealed;
+    desiredRevealedRef.current = next;
+    setIsRevealed(next);
+    controllerRef.current?.setRevealed(next);
+  };
+
+  const pct = Math.round(loadProgress * 100);
+  const strokeOffset = RING_CIRCUMFERENCE * (1 - loadProgress);
+
   return (
-    <div className="img-box">
-      <div className="img-item portrait-interactive" ref={hostRef} role="button" tabIndex={0}
-        aria-label={`${alt}. Hover or tap to scatter pixels, then hover or tap again to restore.`}>
-        <img ref={imageRef} src="/profile.png" alt={alt} fetchPriority="high" />
-        <canvas ref={canvasRef} className="portrait-pixels" aria-hidden="true" hidden />
+    <div className="portrait-wrapper">
+      <div
+        className="portrait-stage"
+        ref={stageRef}
+        role="img"
+        aria-label={alt}
+        style={{ '--reveal-progress': 0 }}
+      >
+        <div className="portrait-bg-glow" aria-hidden="true" />
+
+        <div className="portrait-film-grain" aria-hidden="true" />
+
+        {!isLoaded && !hasError && (
+          <div className="portrait-loading" aria-live="polite">
+            <svg className="portrait-loading-ring" viewBox="0 0 96 96" aria-hidden="true">
+              <circle className="portrait-ring-track" cx="48" cy="48" r={RING_RADIUS} />
+              <circle
+                className="portrait-ring-progress"
+                cx="48"
+                cy="48"
+                r={RING_RADIUS}
+                strokeDasharray={RING_CIRCUMFERENCE}
+                strokeDashoffset={strokeOffset}
+              />
+            </svg>
+            <span className="portrait-loading-pct">{pct}%</span>
+          </div>
+        )}
+
+        {hasError && (
+          <img
+            src="/portrait/portrait-cutout.png"
+            alt={alt}
+            className="portrait-fallback-photo"
+            draggable={false}
+          />
+        )}
       </div>
+
+      {!hasError && (
+        <button
+          type="button"
+          className="portrait-toggle"
+          onClick={handleToggle}
+          disabled={!isLoaded}
+          aria-pressed={isRevealed}
+          aria-label={
+            isRevealed
+              ? 'Return 3D sculpture back to green particle dots'
+              : 'Reveal original colour portrait photograph'
+          }
+        >
+          <span className="portrait-toggle-dot" aria-hidden="true" />
+          <span>{isRevealed ? 'BACK TO DOTS' : 'REVEAL'}</span>
+        </button>
+      )}
     </div>
   );
 }
