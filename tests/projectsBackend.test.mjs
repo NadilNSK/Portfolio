@@ -26,6 +26,7 @@ import {
   uploadProjectImage,
 } from '../src/lib/projectsApi.js';
 import { signInAdmin, signOutAdmin, verifyAdminSession } from '../src/lib/adminAuth.js';
+import { isUnsafeSecretKey } from '../src/lib/supabase.js';
 import { initialProjectsData } from '../src/data/initialProjects.js';
 
 function createMockSupabase({ rows = [], user = null, isAdmin = false, duplicateFirstInsert = false } = {}) {
@@ -389,4 +390,38 @@ test('migrated 5 projects and supabase/seed.sql satisfy accuracy rules and refer
   assert.deepEqual(viduneth.backendTech, []);
   assert.deepEqual(viduneth.databaseTech, []);
   assert.doesNotMatch(mcu.detailedDescription, /trailer/i);
+});
+
+test('isUnsafeSecretKey blocks sb_secret and service_role JWTs while allowing publishable and anon keys', () => {
+  const makeJwt = (payload) => {
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    return `${header}.${body}.sig`;
+  };
+
+  assert.equal(isUnsafeSecretKey('sb_secret_abc123'), true);
+  assert.equal(isUnsafeSecretKey(makeJwt({ role: 'service_role' })), true);
+  assert.equal(isUnsafeSecretKey('sb_publishable_abc123'), false);
+  assert.equal(isUnsafeSecretKey(makeJwt({ role: 'anon' })), false);
+  assert.equal(isUnsafeSecretKey(''), false);
+});
+
+test('verifyAdminSession rejects revoked sessions when auth.getUser fails and register-admin.sql is idempotent', async () => {
+  const revokedClient = createMockSupabase({
+    user: { id: 'uid-1', email: 'admin@example.com' },
+    isAdmin: true,
+  });
+  revokedClient.auth.getUser = async () => ({
+    data: { user: null },
+    error: { message: 'User from sub claim in JWT does not exist' },
+  });
+
+  const verification = await verifyAdminSession(revokedClient);
+  assert.equal(verification.authenticated, false);
+  assert.equal(verification.isAdmin, false);
+
+  const registerSql = await fs.readFile(path.resolve('supabase/register-admin.sql'), 'utf8');
+  assert.match(registerSql, /insert into public\.admin_users/i);
+  assert.match(registerSql, /on conflict \(user_id\) do update/i);
+  assert.doesNotMatch(registerSql, /\bdrop\s+table\b|\btruncate\b/i);
 });

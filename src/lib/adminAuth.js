@@ -3,7 +3,7 @@ import { getSupabaseClient } from './supabase.js';
 function resolveClient(client) {
   const resolved = client || getSupabaseClient();
   if (!resolved) {
-    throw new Error('Supabase is not configured.');
+    throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to your environment.');
   }
   return resolved;
 }
@@ -15,9 +15,19 @@ export async function verifyAdminSession(client) {
     return { authenticated: false, isAdmin: false, user: null, error: sessionError.message };
   }
 
-  const user = sessionData?.session?.user || null;
+  let user = sessionData?.session?.user || null;
   if (!user) {
     return { authenticated: false, isAdmin: false, user: null, error: '' };
+  }
+
+  // Validate session token server-side against Supabase Auth when available
+  // so revoked or expired sessions cannot bypass verification.
+  if (typeof supabase.auth.getUser === 'function') {
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    if (userError || !userData?.user) {
+      return { authenticated: false, isAdmin: false, user: null, error: '' };
+    }
+    user = userData.user;
   }
 
   // Verify admin membership directly via RLS-scoped public.admin_users

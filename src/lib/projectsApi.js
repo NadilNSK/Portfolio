@@ -10,9 +10,24 @@ import {
 function resolveClient(client) {
   const resolved = client || getSupabaseClient();
   if (!resolved) {
-    throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your environment.');
+    throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to your environment.');
   }
   return resolved;
+}
+
+function formatSupabaseError(error, fallbackMessage) {
+  const code = String(error?.code || '');
+  const message = String(error?.message || '');
+  if (code === '42501' || /row-level security|permission denied/i.test(message)) {
+    return 'Permission denied. Sign in with an authorized administrator account.';
+  }
+  if (code === '23505' || /duplicate key/i.test(message)) {
+    return 'A project with this slug already exists. Try a slightly different title.';
+  }
+  if (/jwt expired|invalid jwt|not authenticated/i.test(message)) {
+    return 'Your administrator session expired. Please sign in again.';
+  }
+  return message || fallbackMessage;
 }
 
 export async function fetchPublishedProjects(client) {
@@ -25,7 +40,7 @@ export async function fetchPublishedProjects(client) {
     .order('created_at', { ascending: true });
 
   if (error) {
-    throw new Error(error.message || 'Unable to load published projects.');
+    throw new Error(formatSupabaseError(error, 'Unable to load published projects.'));
   }
 
   const normalized = (data || []).map(normalizeProjectRecord).filter(Boolean);
@@ -41,7 +56,7 @@ export async function fetchAllProjectsAdmin(client) {
     .order('created_at', { ascending: true });
 
   if (error) {
-    throw new Error(error.message || 'Unable to load projects.');
+    throw new Error(formatSupabaseError(error, 'Unable to load projects.'));
   }
 
   return sortProjects((data || []).map(normalizeProjectRecord).filter(Boolean));
@@ -76,7 +91,7 @@ export async function createProject(formInput, client) {
   }
 
   if (error) {
-    throw new Error(error.message || 'Failed to create project.');
+    throw new Error(formatSupabaseError(error, 'Failed to create project.'));
   }
 
   return normalizeProjectRecord(data);
@@ -104,7 +119,7 @@ export async function updateProject(projectId, formInput, client) {
     .single();
 
   if (error) {
-    throw new Error(error.message || 'Failed to update project.');
+    throw new Error(formatSupabaseError(error, 'Failed to update project.'));
   }
 
   return normalizeProjectRecord(data);
@@ -137,7 +152,7 @@ export async function patchProject(projectId, patch, client) {
     .single();
 
   if (error) {
-    throw new Error(error.message || 'Failed to update project state.');
+    throw new Error(formatSupabaseError(error, 'Failed to update project state.'));
   }
 
   return normalizeProjectRecord(data);
@@ -157,7 +172,7 @@ export async function swapProjectDisplayOrder(projectA, projectB, client) {
   ]);
 
   if (resA.error || resB.error) {
-    throw new Error(resA.error?.message || resB.error?.message || 'Unable to update display order.');
+    throw new Error(formatSupabaseError(resA.error || resB.error, 'Unable to update display order.'));
   }
 
   return [normalizeProjectRecord(resA.data), normalizeProjectRecord(resB.data)];
@@ -171,7 +186,7 @@ export async function deleteProject(projectId, client) {
 
   const { error } = await supabase.from('projects').delete().eq('id', projectId);
   if (error) {
-    throw new Error(error.message || 'Failed to delete project.');
+    throw new Error(formatSupabaseError(error, 'Failed to delete project.'));
   }
   return true;
 }
@@ -210,7 +225,7 @@ export async function uploadProjectImage(file, folder = 'screenshots', client) {
     });
 
   if (uploadError) {
-    throw new Error(uploadError.message || 'Failed to upload image.');
+    throw new Error(formatSupabaseError(uploadError, 'Failed to upload image.'));
   }
 
   const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(filePath);
@@ -239,7 +254,7 @@ export async function deleteProjectImageByUrl(publicUrl, client) {
   const supabase = resolveClient(client);
   const { error } = await supabase.storage.from(STORAGE_BUCKET).remove([path]);
   if (error) {
-    throw new Error(error.message || 'Failed to delete uploaded image.');
+    throw new Error(formatSupabaseError(error, 'Failed to delete uploaded image.'));
   }
   return true;
 }

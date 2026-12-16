@@ -52,6 +52,8 @@ export default function ProjectForm({
 
   const thumbInputRef = useRef(null);
   const galleryInputRef = useRef(null);
+  const sessionUploadsRef = useRef(new Set());
+  const removedSavedUrlsRef = useRef(new Set());
 
   const computedSlug = useMemo(() => slugifyTitle(form.slug || form.title), [form.slug, form.title]);
 
@@ -90,6 +92,7 @@ export default function ProjectForm({
     setUploadState({ busy: true, error: '', message: 'Uploading thumbnail...' });
     try {
       const { publicUrl } = await uploadProjectImage(file, 'thumbnails');
+      sessionUploadsRef.current.add(publicUrl);
       setForm((prev) => ({
         ...prev,
         thumbnailUrl: publicUrl,
@@ -119,6 +122,7 @@ export default function ProjectForm({
       const uploadedUrls = [];
       for (const file of files) {
         const { publicUrl } = await uploadProjectImage(file, 'screenshots');
+        sessionUploadsRef.current.add(publicUrl);
         uploadedUrls.push(publicUrl);
       }
 
@@ -154,11 +158,28 @@ export default function ProjectForm({
       };
     });
 
-    try {
-      await deleteProjectImageByUrl(urlToRemove);
-    } catch {
-      // Removing the URL from the project record still succeeds if storage object was already removed
+    if (sessionUploadsRef.current.has(urlToRemove)) {
+      sessionUploadsRef.current.delete(urlToRemove);
+      try {
+        await deleteProjectImageByUrl(urlToRemove);
+      } catch {
+        // Removing the URL from the form still succeeds if storage cleanup fails
+      }
+    } else {
+      // Defer storage deletion for previously saved media until the form is saved
+      // so cancelling an edit never breaks live project images.
+      removedSavedUrlsRef.current.add(urlToRemove);
     }
+  };
+
+  const handleCancel = async () => {
+    const unsavedUploads = [...sessionUploadsRef.current];
+    sessionUploadsRef.current.clear();
+    removedSavedUrlsRef.current.clear();
+    if (unsavedUploads.length > 0) {
+      await Promise.allSettled(unsavedUploads.map((url) => deleteProjectImageByUrl(url)));
+    }
+    onCancel();
   };
 
   const moveScreenshot = (index, direction) => {
@@ -185,6 +206,26 @@ export default function ProjectForm({
     setSavingStatus(targetStatus);
     try {
       await onSave(candidate, project?.id || null);
+
+      const retainedUrls = new Set(
+        [validation.payload.thumbnail_url, ...(validation.payload.screenshots || [])].filter(Boolean)
+      );
+      const staleUrls = new Set(removedSavedUrlsRef.current);
+      if (project?.thumbnailUrl && !retainedUrls.has(project.thumbnailUrl)) {
+        staleUrls.add(project.thumbnailUrl);
+      }
+      for (const oldShot of project?.screenshots || []) {
+        if (!retainedUrls.has(oldShot)) staleUrls.add(oldShot);
+      }
+      for (const uploadedUrl of sessionUploadsRef.current) {
+        if (!retainedUrls.has(uploadedUrl)) staleUrls.add(uploadedUrl);
+      }
+      sessionUploadsRef.current.clear();
+      removedSavedUrlsRef.current.clear();
+
+      if (staleUrls.size > 0) {
+        await Promise.allSettled([...staleUrls].map((url) => deleteProjectImageByUrl(url)));
+      }
     } catch (err) {
       if (err?.fieldErrors) setFieldErrors(err.fieldErrors);
       setSubmitError(err?.message || 'Unable to save project.');
@@ -202,7 +243,7 @@ export default function ProjectForm({
           <span className="admin-eyebrow">{isEditing ? 'Edit Project' : 'Create Project'}</span>
           <h2 id="project-form-heading">{isEditing ? project.title : 'Add New Portfolio Project'}</h2>
         </div>
-        <button type="button" className="admin-btn admin-btn--ghost" onClick={onCancel} disabled={isBusy}>
+        <button type="button" className="admin-btn admin-btn--ghost" onClick={handleCancel} disabled={isBusy}>
           <i className="bx bx-arrow-back" aria-hidden="true" />
           Back to List
         </button>
@@ -536,7 +577,7 @@ export default function ProjectForm({
         </div>
 
         <div className="admin-form-footer">
-          <button type="button" className="admin-btn admin-btn--ghost" onClick={onCancel} disabled={isBusy}>
+          <button type="button" className="admin-btn admin-btn--ghost" onClick={handleCancel} disabled={isBusy}>
             Cancel
           </button>
           <div className="admin-form-footer-actions">

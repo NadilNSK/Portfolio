@@ -6,7 +6,8 @@ export default function AdminLogin({ onAuthenticated, initialError = '' }) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState(initialError);
+  const [error, setError] = useState(null);
+  const displayError = error === null ? initialError : error;
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -35,10 +36,10 @@ export default function AdminLogin({ onAuthenticated, initialError = '' }) {
           <p>Sign in with your authorized administrator account to manage portfolio projects and screenshots.</p>
         </div>
 
-        {(error || initialError) && (
+        {displayError && (
           <div className="admin-alert admin-alert--error" role="alert">
             <i className="bx bx-error-circle" aria-hidden="true" />
-            <span>{error || initialError}</span>
+            <span>{displayError}</span>
           </div>
         )}
 

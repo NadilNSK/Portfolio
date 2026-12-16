@@ -26,6 +26,35 @@ Form submissions are processed by FormSubmit. See its
 [setup documentation](https://formsubmit.co/) and
 [AJAX documentation](https://formsubmit.co/ajax-documentation).
 
+## Supabase integration & Admin Dashboard
+
+Dynamic portfolio projects, screenshots, and the protected `/admin` console are powered by Supabase (PostgreSQL + Row Level Security + Supabase Auth + Supabase Storage).
+
+### Environment variables
+
+Copy `.env.example` to `.env.local` and set only public client credentials:
+
+- `VITE_SUPABASE_URL` — Project URL (`https://<project-ref>.supabase.co`)
+- `VITE_SUPABASE_PUBLISHABLE_KEY` — Publishable key (`sb_publishable_...`)
+
+Never place `SUPABASE_SERVICE_ROLE_KEY` or `sb_secret_*` keys in `VITE_*` variables or frontend code.
+
+### Database & Admin setup (manual SQL Editor steps)
+
+1. Run `supabase/schema.sql` to create `public.admin_users`, `public.projects`, `private.is_admin()`, RLS policies, and the `project-media` Storage bucket.
+2. Run `supabase/seed.sql` to upsert the 5 initial published portfolio projects.
+3. In **Supabase Dashboard -> Authentication -> Sign In / Providers**, disable **Allow new users to sign up**.
+4. In **Supabase Dashboard -> Authentication -> Users**, create your single authorized admin user (with **Auto Confirm User** enabled).
+5. Edit the email in `supabase/register-admin.sql` and run it in the Supabase SQL Editor to authorize that account in `public.admin_users`.
+6. Open `/admin` to sign in and manage projects (create, edit, upload thumbnails/screenshots, manage tech stacks & GitHub links, publish/unpublish, feature, reorder, and delete).
+
+### Deploying to Vercel
+
+1. Import the repository into Vercel (Vite preset: build command `npm run build`, output directory `dist`).
+2. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` under **Project Settings -> Environment Variables** for Production, Preview, and Development.
+3. Keep `vercel.json` so `/admin` and `/admin/*` rewrite cleanly to `/index.html`.
+4. Trigger a redeploy after setting environment variables and verify `/` (public published projects) and `/admin` (admin login & CRUD).
+
 ## Development
 
 ### Education and certifications

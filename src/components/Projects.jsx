@@ -40,6 +40,8 @@ export default function Projects({ initialProjects = null }) {
   const featuredImgRef = useRef(null);
   const hasInteractedRef = useRef(false);
   const touchStartRef = useRef(null);
+  const activeProjectIdRef = useRef('');
+  const refreshingRef = useRef(false);
 
   const loadLiveProjects = useCallback(async () => {
     if (!supabaseEnabled) return;
@@ -61,29 +63,66 @@ export default function Projects({ initialProjects = null }) {
     if (!supabaseEnabled) return undefined;
     let active = true;
 
+    const applyPublished = (published, { preserveSelection = false } = {}) => {
+      setProjects(published);
+      setActiveIndex((prev) => {
+        if (preserveSelection && activeProjectIdRef.current) {
+          const keptIdx = published.findIndex((item) => item.id === activeProjectIdRef.current);
+          if (keptIdx !== -1) return keptIdx;
+        }
+        return clampProjectIndex(prev, published.length);
+      });
+      if (!preserveSelection) {
+        setActiveScreenshotIndex(0);
+      }
+      setError('');
+    };
+
+    refreshingRef.current = true;
     fetchPublishedProjects()
       .then((published) => {
         if (!active) return;
-        setProjects(published);
-        setActiveIndex((prev) => clampProjectIndex(prev, published.length));
-        setActiveScreenshotIndex(0);
-        setError('');
+        applyPublished(published, { preserveSelection: false });
       })
       .catch((err) => {
         if (!active) return;
         setError(err?.message || 'Unable to load projects right now.');
       })
       .finally(() => {
+        refreshingRef.current = false;
         if (active) setLoading(false);
       });
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible' || refreshingRef.current) return;
+      refreshingRef.current = true;
+      fetchPublishedProjects()
+        .then((published) => {
+          if (!active) return;
+          applyPublished(published, { preserveSelection: true });
+        })
+        .catch(() => {
+          // Keep currently visible projects if a background sync fails transiently
+        })
+        .finally(() => {
+          refreshingRef.current = false;
+        });
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [supabaseEnabled]);
 
   const safeActiveIndex = clampProjectIndex(activeIndex, projects.length);
   const activeProject = projects[safeActiveIndex] || null;
+
+  useEffect(() => {
+    activeProjectIdRef.current = activeProject?.id || '';
+  }, [activeProject?.id]);
 
   const mediaGallery = useMemo(() => getProjectMediaGallery(activeProject), [activeProject]);
   const safeScreenshotIndex = clampProjectIndex(activeScreenshotIndex, mediaGallery.length);

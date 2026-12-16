@@ -4,12 +4,18 @@ import { signOutAdmin, verifyAdminSession } from '../../lib/adminAuth';
 import {
   createProject,
   deleteProject,
+  deleteProjectImageByUrl,
   fetchAllProjectsAdmin,
   patchProject,
   swapProjectDisplayOrder,
   updateProject,
 } from '../../lib/projectsApi';
-import { computeDashboardStats, getAllProjectTechnologies } from '../../lib/projectSchema';
+import {
+  computeDashboardStats,
+  getAllProjectTechnologies,
+  getProjectMediaGallery,
+  sortProjects,
+} from '../../lib/projectSchema';
 import AdminLogin from './AdminLogin';
 import ProjectForm from './ProjectForm';
 import './admin.css';
@@ -40,6 +46,7 @@ export default function AdminDashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [busyRowId, setBusyRowId] = useState('');
   const [pendingDeleteId, setPendingDeleteId] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const refreshProjects = useCallback(async () => {
     setLoadingProjects(true);
@@ -92,6 +99,10 @@ export default function AdminDashboard() {
         setProjectsFetchCount(0);
         setView('list');
         setEditingProject(null);
+        setPendingDeleteId('');
+        setSearchQuery('');
+        setStatusFilter('all');
+        setBanner({ type: '', text: '' });
       } else if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
         checkSession();
       }
@@ -154,6 +165,7 @@ export default function AdminDashboard() {
   };
 
   const handleLogout = async () => {
+    setLoggingOut(true);
     try {
       await signOutAdmin();
       setAuthState({ loading: false, isAdmin: false, user: null, error: '' });
@@ -161,29 +173,40 @@ export default function AdminDashboard() {
       setProjectsFetchCount(0);
       setView('list');
       setEditingProject(null);
+      setPendingDeleteId('');
+      setSearchQuery('');
+      setStatusFilter('all');
       setBanner({ type: '', text: '' });
     } catch (err) {
       setBanner({ type: 'error', text: err?.message || 'Failed to sign out.' });
+    } finally {
+      setLoggingOut(false);
     }
   };
 
   const handleSaveProject = async (formInput, existingId) => {
+    let saved;
     if (existingId) {
-      const updated = await updateProject(existingId, formInput);
-      setProjects((prev) =>
-        prev.map((item) => (item.id === updated.id ? updated : item)).sort((a, b) => a.displayOrder - b.displayOrder)
-      );
+      saved = await updateProject(existingId, formInput);
+      setProjects((prev) => sortProjects(prev.map((item) => (item.id === saved.id ? saved : item))));
       setBanner({
         type: 'success',
-        text: `Updated "${updated.title}" (${updated.status === 'published' ? 'Published' : 'Draft'}).`,
+        text: `Updated "${saved.title}" (${saved.status === 'published' ? 'Published' : 'Draft'}).`,
       });
     } else {
-      const created = await createProject(formInput);
-      setProjects((prev) => [...prev, created].sort((a, b) => a.displayOrder - b.displayOrder));
+      saved = await createProject(formInput);
+      setProjects((prev) => sortProjects([...prev, saved]));
       setBanner({
         type: 'success',
-        text: `Created "${created.title}" (${created.status === 'published' ? 'Published' : 'Draft'}).`,
+        text: `Created "${saved.title}" (${saved.status === 'published' ? 'Published' : 'Draft'}).`,
       });
+    }
+    if (
+      (statusFilter === 'published' && saved.status !== 'published')
+      || (statusFilter === 'draft' && saved.status !== 'draft')
+      || (statusFilter === 'featured' && !saved.isFeatured)
+    ) {
+      setStatusFilter('all');
     }
     setView('list');
     setEditingProject(null);
@@ -229,15 +252,18 @@ export default function AdminDashboard() {
     if (targetIndex < 0 || targetIndex >= projects.length) return;
     const projectA = projects[projectIndex];
     const projectB = projects[targetIndex];
+    const [earlier, later] = direction < 0 ? [projectB, projectA] : [projectA, projectB];
     setBusyRowId(projectA.id);
     setBanner({ type: '', text: '' });
 
     try {
-      const [updatedA, updatedB] = await swapProjectDisplayOrder(projectA, projectB);
+      const [updatedEarlier, updatedLater] = await swapProjectDisplayOrder(earlier, later);
       setProjects((prev) =>
-        prev
-          .map((item) => (item.id === updatedA.id ? updatedA : item.id === updatedB.id ? updatedB : item))
-          .sort((a, b) => a.displayOrder - b.displayOrder)
+        sortProjects(
+          prev.map((item) =>
+            item.id === updatedEarlier.id ? updatedEarlier : item.id === updatedLater.id ? updatedLater : item
+          )
+        )
       );
       setBanner({ type: 'success', text: `Updated display order for "${projectA.title}".` });
     } catch (err) {
@@ -252,9 +278,17 @@ export default function AdminDashboard() {
     setBanner({ type: '', text: '' });
     try {
       await deleteProject(project.id);
-      setProjects((prev) => prev.filter((item) => item.id !== project.id));
+      const remainingProjects = projects.filter((item) => item.id !== project.id);
+      setProjects(remainingProjects);
       setPendingDeleteId('');
       setBanner({ type: 'success', text: `Deleted "${project.title}" from Supabase.` });
+
+      // Best-effort cleanup of Supabase Storage files no longer referenced by any remaining project.
+      const remainingUrls = new Set(remainingProjects.flatMap((item) => getProjectMediaGallery(item)));
+      const orphanUrls = getProjectMediaGallery(project).filter((url) => !remainingUrls.has(url));
+      if (orphanUrls.length > 0) {
+        await Promise.allSettled(orphanUrls.map((url) => deleteProjectImageByUrl(url)));
+      }
     } catch (err) {
       setBanner({ type: 'error', text: err?.message || 'Failed to delete project.' });
     } finally {
@@ -280,7 +314,7 @@ export default function AdminDashboard() {
           <ol className="admin-setup-steps">
             <li>Copy <code>.env.example</code> to <code>.env.local</code> and add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> (or <code>VITE_SUPABASE_ANON_KEY</code>).</li>
             <li>Run <code>supabase/schema.sql</code> in your Supabase SQL Editor to create tables, RLS policies, and the <code>project-media</code> storage bucket.</li>
-            <li>Disable public signups in Supabase Authentication, create your single admin user, and insert that user into <code>public.admin_users</code>.</li>
+            <li>Disable public signups in Supabase Authentication, create your single admin user, and run <code>supabase/register-admin.sql</code> to insert that user into <code>public.admin_users</code>.</li>
             <li>Run <code>supabase/seed.sql</code> to migrate your existing 5 verified projects, then restart the Vite dev server.</li>
           </ol>
           <a href="/" className="admin-btn admin-btn--secondary admin-btn--full">
@@ -341,9 +375,14 @@ export default function AdminDashboard() {
               Add Project
             </button>
           )}
-          <button type="button" className="admin-btn admin-btn--secondary" onClick={handleLogout}>
+          <button
+            type="button"
+            className="admin-btn admin-btn--secondary"
+            onClick={handleLogout}
+            disabled={loggingOut}
+          >
             <i className="bx bx-log-out" aria-hidden="true" />
-            Logout
+            {loggingOut ? 'Signing Out...' : 'Logout'}
           </button>
         </div>
       </header>
@@ -388,6 +427,7 @@ export default function AdminDashboard() {
 
         {view === 'create' || view === 'edit' ? (
           <ProjectForm
+            key={view === 'edit' ? editingProject?.id || 'edit' : 'create'}
             project={view === 'edit' ? editingProject : null}
             nextDisplayOrder={nextDisplayOrder}
             onSave={handleSaveProject}
@@ -523,6 +563,11 @@ export default function AdminDashboard() {
                           <span>{techCount} tech {techCount === 1 ? 'badge' : 'badges'}</span>
                           <span>{project.keyFeatures.length} features</span>
                           <span>Updated {formatDate(project.updatedAt)}</span>
+                          {project.githubUrl && (
+                            <a href={project.githubUrl} target="_blank" rel="noreferrer">
+                              GitHub ↗
+                            </a>
+                          )}
                           {project.liveDemoUrl && (
                             <a href={project.liveDemoUrl} target="_blank" rel="noreferrer">
                               Live Demo ↗

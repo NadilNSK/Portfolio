@@ -64,6 +64,7 @@ export default function TagListEditor({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
+          onBlur={addDraftItems}
           placeholder={placeholder}
         />
         <button

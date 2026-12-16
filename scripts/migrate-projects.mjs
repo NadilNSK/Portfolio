@@ -3,8 +3,8 @@
  * into Supabase Storage (`project-media`) and upsert all 5 verified projects.
  *
  * Usage (PowerShell):
- *   $env:VITE_SUPABASE_URL="https://your-project.supabase.co"
- *   $env:VITE_SUPABASE_ANON_KEY="your-anon-key"
+ *   $env:VITE_SUPABASE_URL="https://your-project-ref.supabase.co"
+ *   $env:VITE_SUPABASE_PUBLISHABLE_KEY="sb_publishable_your_key_here"
  *   $env:ADMIN_EMAIL="your-admin@example.com"
  *   $env:ADMIN_PASSWORD="your-admin-password"
  *   node scripts/migrate-projects.mjs

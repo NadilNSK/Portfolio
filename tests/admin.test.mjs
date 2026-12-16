@@ -9,6 +9,8 @@ test('isAdminRoute matches /admin and subpaths while keeping public routes untou
   assert.equal(isAdminRoute('/admin'), true);
   assert.equal(isAdminRoute('/admin/'), true);
   assert.equal(isAdminRoute('/admin/projects'), true);
+  assert.equal(isAdminRoute('/Admin'), true);
+  assert.equal(isAdminRoute('/ADMIN/settings'), true);
   assert.equal(isAdminRoute('/'), false);
   assert.equal(isAdminRoute('/administrator'), false);
   assert.equal(isAdminRoute('/projects'), false);

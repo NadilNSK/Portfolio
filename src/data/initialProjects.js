@@ -1,5 +1,5 @@
 // Canonical verified data for migrating the 5 existing portfolio projects into Supabase.
-// When Supabase is configured via VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY,
+// When Supabase is configured via VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY,
 // the public Projects section fetches live records directly from PostgreSQL instead of this file.
 
 export const initialProjectsData = [
