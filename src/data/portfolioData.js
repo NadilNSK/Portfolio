@@ -117,20 +117,61 @@ export const projectsData = [
   }
 ];
 
-export const skillsData = [
-  { name: "HTML5", icon: "html5/html5-original.svg" },
-  { name: "CSS3", icon: "css3/css3-original.svg" },
-  { name: "JavaScript", icon: "javascript/javascript-original.svg" },
-  { name: "React", icon: "react/react-original.svg" },
-  { name: "Node.js", icon: "nodejs/nodejs-original.svg" },
-  { name: "MongoDB", icon: "mongodb/mongodb-original.svg" },
-  { name: "Tailwind CSS", icon: "tailwindcss/tailwindcss-original.svg" },
-  { name: "Git", icon: "git/git-original.svg" },
-  { name: "Java", icon: "java/java-original.svg" },
-  { name: "MySQL", icon: "mysql/mysql-original.svg" },
-  { name: "Ballerina.io", icon: "ballerina/ballerina-original.svg" },
-  { name: "C", icon: "c/c-original.svg" },
-  { name: "Bootstrap", icon: "bootstrap/bootstrap-original.svg" },
-  { name: "Postman", icon: "postman/postman-original.svg" },
-  { name: "Flutter", icon: "flutter/flutter-original.svg" }
+export const skillCategories = [
+  {
+    id: "frontend",
+    title: "Frontend Development",
+    shortTitle: "Frontend",
+    iconKey: "frontend",
+    items: [
+      { name: "HTML5", icon: "html5/html5-original.svg" },
+      { name: "CSS3", icon: "css3/css3-original.svg" },
+      { name: "JavaScript", icon: "javascript/javascript-original.svg" },
+      { name: "React", icon: "react/react-original.svg" },
+      { name: "Tailwind CSS", icon: "tailwindcss/tailwindcss-original.svg" },
+      { name: "Bootstrap", icon: "bootstrap/bootstrap-original.svg" }
+    ]
+  },
+  {
+    id: "backend",
+    title: "Backend Development",
+    shortTitle: "Backend",
+    iconKey: "backend",
+    items: [
+      { name: "Node.js", icon: "nodejs/nodejs-original.svg" },
+      { name: "Java", icon: "java/java-original.svg" },
+      { name: "C", icon: "c/c-original.svg" }
+    ]
+  },
+  {
+    id: "database",
+    title: "Database Management",
+    shortTitle: "Database",
+    iconKey: "database",
+    items: [
+      { name: "MongoDB", icon: "mongodb/mongodb-original.svg" },
+      { name: "MySQL", icon: "mysql/mysql-original.svg" }
+    ]
+  },
+  {
+    id: "mobile",
+    title: "Mobile App Development",
+    shortTitle: "Mobile",
+    iconKey: "mobile",
+    items: [
+      { name: "Flutter", icon: "flutter/flutter-original.svg" }
+    ]
+  },
+  {
+    id: "tools",
+    title: "Development Tools & API Testing",
+    shortTitle: "Tools & API",
+    iconKey: "tools",
+    items: [
+      { name: "Git", icon: "git/git-original.svg" },
+      { name: "Postman", icon: "postman/postman-original.svg" }
+    ]
+  }
 ];
+
+export const skillsData = skillCategories.flatMap(({ items }) => items);
