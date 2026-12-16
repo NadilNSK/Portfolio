@@ -11,7 +11,7 @@
 
 do $$
 declare
-  target_email constant text := 'your-admin-email@example.com';
+  target_email constant text := 'nadilnandinuuni@gmail.com';
   matched_user_id uuid;
   matched_email text;
 begin
