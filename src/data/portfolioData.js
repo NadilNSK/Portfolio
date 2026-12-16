@@ -1,3 +1,5 @@
+import { initialProjectsData } from './initialProjects.js';
+
 export const navLinks = [
   { id: 'home', title: 'Home' },
   { id: 'about', title: 'About' },
@@ -79,43 +81,8 @@ export const certificationsData = [
   },
 ];
 
-export const projectsData = [
-  {
-    id: 1,
-    title: "Portfolio Website",
-    description: "A responsive personal portfolio website built with HTML, CSS, and JavaScript.",
-    image: "/project1.png",
-    link: "https://github.com/NadilNSK/Portfolio"
-  },
-  {
-    id: 2,
-    title: "WEB MCU4U",
-    description: "A dynamic movie update website dedicated to the Marvel Cinematic Universe, featuring the latest news, trailers, and series info.",
-    image: "/project2.png",
-    link: "https://github.com/NadilNSK/Web_MCU4U"
-  },
-  {
-    id: 3,
-    title: "My Home Design",
-    description: "A professional and modern architecture website designed to showcase building plans, interior designs, and construction services.",
-    image: "/project3.png",
-    link: "https://github.com/NadilNSK/MyHomeDesign"
-  },
-  {
-    id: 4,
-    title: "TraffiX",
-    description: "An AI-powered traffic monitoring and violation detection system that uses real-time video analytics to manage intersections.",
-    image: "/project4.png",
-    link: "https://github.com/NadilNSK/Capstone-Project"
-  },
-  {
-    id: 5,
-    title: "Viduneth",
-    description: "A comprehensive education platform for Advanced and Ordinary Level students, featuring physical and hybrid classrooms with 24/7 AI tutor intelligence.",
-    image: "/project5.png",
-    link: "https://github.com/NadilNSK/Viduneth"
-  }
-];
+// Re-export canonical verified initial projects without duplicating project definitions.
+export const projectsData = initialProjectsData;
 
 export const skillCategories = [
   {

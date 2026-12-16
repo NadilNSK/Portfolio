@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import About from './components/About';
@@ -8,12 +8,26 @@ import Skills from './components/Skills';
 import Contact from './components/Contact';
 import CircuitBackground from './components/CircuitBackground';
 import { requestEffectFrame, cancelEffectFrame } from './animations/effectFrames.js';
+import { isAdminRoute } from './lib/routes.js';
 import './index.css';
 
+const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard'));
+
 function App() {
+  const [pathname, setPathname] = useState(() => (
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  ));
   const [activeSection, setActiveSection] = useState('home');
+  const adminMode = isAdminRoute(pathname);
 
   useEffect(() => {
+    const syncPath = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', syncPath);
+    return () => window.removeEventListener('popstate', syncPath);
+  }, []);
+
+  useEffect(() => {
+    if (adminMode) return undefined;
     const sections = [...document.querySelectorAll('section')];
     const navbar = document.querySelector('.navbar');
     let headerHeight = navbar?.offsetHeight || 80;
@@ -42,9 +56,10 @@ function App() {
       window.removeEventListener('scroll', queue);
       window.removeEventListener('resize', resized);
     };
-  }, []);
+  }, [adminMode]);
 
   useEffect(() => {
+    if (adminMode) return undefined;
     const sections = [...document.querySelectorAll('section:not(.home)')];
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
     let observer;
@@ -75,7 +90,19 @@ function App() {
       observer?.disconnect();
       preference.removeEventListener('change', reveal);
     };
-  }, []);
+  }, [adminMode]);
+
+  if (adminMode) {
+    return (
+      <Suspense fallback={
+        <main className="admin-auth-shell" style={{ minHeight: '100svh', display: 'grid', placeItems: 'center', background: '#101010', color: '#c8d2cc' }}>
+          <p>Loading Admin Console...</p>
+        </main>
+      }>
+        <AdminDashboard />
+      </Suspense>
+    );
+  }
 
   return (
     <>
