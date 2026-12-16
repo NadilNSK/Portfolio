@@ -17,3 +17,12 @@ export function formatProjectCounter(activeIndex, total) {
   if (!total || total <= 0) return '00 / 00';
   return `${formatProjectNumber(activeIndex + 1)} / ${formatProjectNumber(total)}`;
 }
+
+export function classifyImageOrientation(naturalWidth, naturalHeight) {
+  const w = Number(naturalWidth);
+  const h = Number(naturalHeight);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return 'landscape';
+  }
+  return h >= w * 0.9 ? 'portrait' : 'landscape';
+}

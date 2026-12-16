@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { initialProjectsData } from '../src/data/initialProjects.js';
 import {
   clampProjectIndex,
+  classifyImageOrientation,
   formatProjectCounter,
   formatProjectNumber,
   stepProjectIndex,
@@ -25,6 +28,11 @@ test('projectsShowcase helpers wrap indices and format editorial counters accura
   assert.equal(formatProjectCounter(0, 5), '01 / 05');
   assert.equal(formatProjectCounter(4, 5), '05 / 05');
   assert.equal(formatProjectCounter(0, 0), '00 / 00');
+
+  assert.equal(classifyImageOrientation(900, 1200), 'portrait');
+  assert.equal(classifyImageOrientation(1000, 1000), 'portrait');
+  assert.equal(classifyImageOrientation(1892, 920), 'landscape');
+  assert.equal(classifyImageOrientation(0, 0), 'landscape');
 });
 
 test('Projects renders editorial featured showcase and horizontal carousel while preserving single section for scrollspy', async () => {
@@ -39,20 +47,29 @@ test('Projects renders editorial featured showcase and horizontal carousel while
     assert.match(html, /My <span>Projects<\/span>/);
 
     // Editorial featured layout (Zone A)
+    assert.match(html, /class="projects-upper-zone"/);
     assert.match(html, /class="projects-featured"/);
     assert.match(html, /class="projects-editorial-spine"/);
+    assert.match(html, /class="projects-poster-stage"/);
+    assert.match(html, /class="projects-spine-footer"/);
     assert.match(html, /01 \/ 05/);
     assert.match(html, /Developer Portfolio Website/);
     assert.match(html, /https:\/\/portfolio-nadil3\.vercel\.app/);
     assert.match(html, /Live Demo/);
     assert.match(html, /GitHub Repository/);
 
-    // Horizontal carousel (Zone B)
+    // Horizontal carousel (Zone B) & hidden native scrollbar CSS check
     assert.match(html, /class="projects-carousel-band"/);
     assert.match(html, /projects-carousel-nav--prev/);
     assert.match(html, /projects-carousel-nav--next/);
     assert.equal((html.match(/class="projects-thumb-card(?:"| )/g) || []).length, 5);
     assert.equal((html.match(/class="projects-pagination-dot(?:"| )/g) || []).length, 5);
+    assert.doesNotMatch(html, /class="projects-thumb-category"/);
+    assert.doesNotMatch(html, /class="projects-thumb-summary"/);
+
+    const css = await fs.readFile(path.resolve('src/index.css'), 'utf8');
+    assert.match(css, /\.projects-carousel-track\s*\{[^}]*scrollbar-width:\s*none;/s);
+    assert.match(css, /\.projects-carousel-track::-webkit-scrollbar\s*\{\s*display:\s*none;\s*\}/s);
 
     for (const project of initialProjectsData) {
       assert.ok(html.includes(project.title), `carousel lists ${project.title}`);
