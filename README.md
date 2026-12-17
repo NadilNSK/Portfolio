@@ -2,29 +2,18 @@
 
 ## Contact form
 
-The Contact Me form submits to FormSubmit and delivers submissions to
-`nadilnandinuuni@gmail.com`. The recipient is configured in `src/lib/contact.js`.
-No Gmail password, app password, or API key belongs in the frontend.
+The Contact Me form submits to the Vercel serverless endpoint `api/contact.js` (`/api/contact`), which delivers emails via the Resend Node.js SDK to `nadilnandinuuni@gmail.com` with the visitor's email set as `Reply-To`.
 
-### Activate email delivery
+### Configure Resend on Vercel
 
-1. Open the website through `npm run dev` or its deployed HTTPS URL.
-2. Submit a test message using Contact Me.
-3. Open the FormSubmit confirmation email in `nadilnandinuuni@gmail.com` (check
-   Spam too) and click **Activate Form**. This confirms the recipient address;
-   delivery remains pending until activation is complete.
-4. Submit another message from the deployed site and confirm it arrives. When
-   deploying to a new URL, complete any confirmation FormSubmit requests there.
+1. Create an API key in [Resend](https://resend.com/api-keys) with sending permission.
+2. Verify your sending domain (`nadil.tech`) in **Resend → Domains** by adding the required DNS records (DKIM/SPF) at your DNS provider.
+3. Add these **server-side** environment variables in **Vercel → Project Settings → Environment Variables** (never prefix with `VITE_`):
+   - `RESEND_API_KEY` — your Resend API key (`re_...`)
+   - `CONTACT_FROM_EMAIL` — a sender address on your verified domain, e.g. `Portfolio Contact <contact@nadil.tech>`
+4. Redeploy on Vercel and submit a test message from `https://nadil.tech/#contact`.
 
-The form includes name, sender email, optional phone/subject, and message. Reply
-to a notification to respond to the sender. Inputs are preserved when a request
-fails; the success state is shown only after the service confirms acceptance.
-An accepted request is not a guarantee of inbox placement. A direct email link
-is available if a request fails or email activation is pending.
-
-Form submissions are processed by FormSubmit. See its
-[setup documentation](https://formsubmit.co/) and
-[AJAX documentation](https://formsubmit.co/ajax-documentation).
+Inputs are validated on both client and server, protected with a honeypot and submission-timing check, and preserved if delivery fails. A direct `mailto:nadilnandinuuni@gmail.com` fallback link is displayed on error.
 
 ## Supabase integration & Admin Dashboard
 
