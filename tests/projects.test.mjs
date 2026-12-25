@@ -13,6 +13,15 @@ import {
   formatProjectNumber,
   stepProjectIndex,
 } from '../src/lib/projectsShowcase.js';
+import {
+  buildProjectPath,
+  findProjectBySlug,
+  getProjectSlugFromPath,
+  isAdminRoute,
+  isProjectRoute,
+  isProjectsBaseRoute,
+  normalizePathname,
+} from '../src/lib/routes.js';
 
 test('projectsShowcase helpers wrap indices and format editorial counters accurately', () => {
   assert.equal(clampProjectIndex(-2, 5), 0);
@@ -238,7 +247,121 @@ test('Projects hides drafts, respects displayOrder, omits absent live demos, and
       })
     );
     assert.match(emptyAnalyticsHtml, /No published Data Analytics projects are available yet/);
+
+    // Direct URL access selects matching Software Engineering project without changing UI layout
+    const directSeHtml = renderToStaticMarkup(
+      React.createElement(Projects, {
+        initialProjects: initialProjectsData,
+        routeProjectSlug: 'traffix',
+      })
+    );
+    assert.match(directSeHtml, /04 \/ 05/);
+    assert.match(directSeHtml, /<h3 class="projects-featured-title">TraffiX<\/h3>/);
+    assert.match(directSeHtml, /class="projects-carousel-band"/);
+
+    // Direct URL access to a Data Analytics slug automatically activates Data Analytics category
+    const directDaHtml = renderToStaticMarkup(
+      React.createElement(Projects, {
+        initialProjects: [...initialProjectsData, analyticsProject],
+        routeProjectSlug: 'sales-powerbi-dashboard',
+      })
+    );
+    assert.match(directDaHtml, /class="analytics-showcase"/);
+    assert.match(directDaHtml, /Sales Performance BI Dashboard/);
+    assert.match(directDaHtml, /01 \/ 01/);
+
+    // Direct URL access to a draft or unknown slug falls back safely without leaking drafts
+    const draftSlugHtml = renderToStaticMarkup(
+      React.createElement(Projects, {
+        initialProjects: mixed,
+        routeProjectSlug: 'secret-draft',
+      })
+    );
+    assert.doesNotMatch(draftSlugHtml, /Secret Unpublished Project/);
+    assert.match(draftSlugHtml, /First Published Project/);
   } finally {
+    await server.close();
+  }
+});
+
+test('project URL helpers, cross-category slug lookup, and Vercel SPA rewrites work cleanly', async () => {
+  assert.equal(normalizePathname('/projects/traffix/'), '/projects/traffix');
+  assert.equal(normalizePathname('/projects/traffix?ref=share#projects'), '/projects/traffix');
+  assert.equal(normalizePathname('/'), '/');
+
+  assert.equal(isProjectsBaseRoute('/projects'), true);
+  assert.equal(isProjectsBaseRoute('/projects/'), true);
+  assert.equal(isProjectsBaseRoute('/projects/traffix'), false);
+
+  assert.equal(getProjectSlugFromPath('/projects/developer-portfolio-website'), 'developer-portfolio-website');
+  assert.equal(getProjectSlugFromPath('/projects/web-mcu4u/'), 'web-mcu4u');
+  assert.equal(getProjectSlugFromPath('/PROJECTS/Sales-Dashboard'), 'sales-dashboard');
+  assert.equal(getProjectSlugFromPath('/projects/'), null);
+  assert.equal(getProjectSlugFromPath('/projects/a/b'), null);
+  assert.equal(getProjectSlugFromPath('/admin'), null);
+  assert.equal(getProjectSlugFromPath('/'), null);
+
+  assert.equal(isProjectRoute('/projects/viduneth'), true);
+  assert.equal(isProjectRoute('/projects'), false);
+  assert.equal(isAdminRoute('/projects/viduneth'), false);
+
+  assert.equal(buildProjectPath('traffix'), '/projects/traffix');
+  assert.equal(buildProjectPath('Sales-Dashboard'), '/projects/sales-dashboard');
+  assert.equal(buildProjectPath(''), '/projects');
+
+  const byType = {
+    software_engineering: initialProjectsData,
+    data_analytics: [
+      { id: 'da-1', slug: 'sales-dashboard', title: 'Sales Dashboard', projectType: 'data_analytics' },
+    ],
+  };
+  const seMatch = findProjectBySlug(byType, 'viduneth');
+  assert.equal(seMatch?.category, 'software_engineering');
+  assert.equal(seMatch?.index, 4);
+  assert.equal(seMatch?.project?.title, 'Viduneth');
+
+  const daMatch = findProjectBySlug(byType, 'SALES-DASHBOARD');
+  assert.equal(daMatch?.category, 'data_analytics');
+  assert.equal(daMatch?.index, 0);
+  assert.equal(daMatch?.project?.title, 'Sales Dashboard');
+
+  assert.equal(findProjectBySlug(byType, 'missing-slug'), null);
+
+  // Verify production Vercel SPA rewrites include /projects and /projects/(.*)
+  const vercelConfig = JSON.parse(await fs.readFile(path.resolve('vercel.json'), 'utf8'));
+  const sources = (vercelConfig.rewrites || []).map((rule) => `${rule.source}->${rule.destination}`);
+  assert.ok(sources.includes('/projects->/index.html'), 'vercel.json rewrites /projects to /index.html');
+  assert.ok(sources.includes('/projects/(.*)->/index.html'), 'vercel.json rewrites /projects/* to /index.html');
+  assert.ok(sources.includes('/admin->/index.html'), 'vercel.json preserves /admin rewrite');
+});
+
+test('App keeps full portfolio layout on /projects/:slug direct URL without separate detail page', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const server = await createServer({
+    envDir: false,
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: 'custom',
+  });
+  try {
+    const { default: App } = await server.ssrLoadModule('/src/App.jsx');
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { pathname: '/projects/my-home-design', hash: '' },
+        history: { state: null },
+        matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      },
+    });
+    const html = renderToStaticMarkup(React.createElement(App));
+    for (const id of ['home', 'about', 'education', 'projects', 'skills-grid', 'contact']) {
+      assert.ok(html.includes(`id="${id}"`), `direct project route preserves section #${id}`);
+    }
+    assert.match(html, /class="navbar"/);
+    assert.match(html, /03 \/ 05/);
+    assert.match(html, /<h3 class="projects-featured-title">My Home Design<\/h3>/);
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
     await server.close();
   }
 });

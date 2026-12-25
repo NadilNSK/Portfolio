@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import About from './components/About';
@@ -8,7 +8,12 @@ import Skills from './components/Skills';
 import Contact from './components/Contact';
 import CircuitBackground from './components/CircuitBackground';
 import { requestEffectFrame, cancelEffectFrame } from './animations/effectFrames.js';
-import { isAdminRoute } from './lib/routes.js';
+import {
+  getProjectSlugFromPath,
+  isAdminRoute,
+  isProjectsBaseRoute,
+  normalizePathname,
+} from './lib/routes.js';
 import './index.css';
 
 const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard'));
@@ -17,14 +22,73 @@ function App() {
   const [pathname, setPathname] = useState(() => (
     typeof window !== 'undefined' ? window.location.pathname : '/'
   ));
+  const [historyCategory, setHistoryCategory] = useState(() => (
+    typeof window !== 'undefined' ? (window.history?.state?.projectCategory || null) : null
+  ));
   const [activeSection, setActiveSection] = useState('home');
   const adminMode = isAdminRoute(pathname);
+  const routeProjectSlug = getProjectSlugFromPath(pathname);
+  const routeIsProjects = Boolean(routeProjectSlug) || isProjectsBaseRoute(pathname);
+
+  const programmaticNavRef = useRef(false);
+  const initialProjectScrollDoneRef = useRef(!routeIsProjects);
 
   useEffect(() => {
-    const syncPath = () => setPathname(window.location.pathname);
+    const syncPath = (event) => {
+      programmaticNavRef.current = false;
+      setPathname(window.location.pathname);
+      setHistoryCategory(event?.state?.projectCategory || null);
+    };
     window.addEventListener('popstate', syncPath);
     return () => window.removeEventListener('popstate', syncPath);
   }, []);
+
+  const handleProjectPathChange = useCallback((nextPath, { replace = false, state = null } = {}) => {
+    const normalizedNext = normalizePathname(nextPath);
+    if (typeof window !== 'undefined' && window.history) {
+      const normalizedCurrent = normalizePathname(window.location.pathname);
+      if (normalizedCurrent !== normalizedNext) {
+        const method = replace ? 'replaceState' : 'pushState';
+        window.history[method](state || {}, '', normalizedNext);
+      }
+    }
+    programmaticNavRef.current = true;
+    setPathname(normalizedNext);
+    setHistoryCategory(state?.projectCategory || null);
+  }, []);
+
+  useEffect(() => {
+    if (adminMode || !routeIsProjects) return undefined;
+    if (programmaticNavRef.current) {
+      programmaticNavRef.current = false;
+      return undefined;
+    }
+    const hash = window.location.hash;
+    if (hash && hash !== '#projects') return undefined;
+
+    const frameId = window.requestAnimationFrame(() => {
+      const projectsSection = document.getElementById('projects');
+      if (!projectsSection) return;
+      projectsSection.classList.add('show');
+
+      const isInitialDirectLoad = !initialProjectScrollDoneRef.current;
+      initialProjectScrollDoneRef.current = true;
+
+      if (!isInitialDirectLoad) {
+        const rect = projectsSection.getBoundingClientRect();
+        const alreadyVisible = rect.top < window.innerHeight * 0.6 && rect.bottom > 120;
+        if (alreadyVisible) return;
+      }
+
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      projectsSection.scrollIntoView({
+        behavior: isInitialDirectLoad || reduced ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    });
+
+    return () => window.cancelAnimationFrame(frameId);
+  }, [adminMode, pathname, routeIsProjects]);
 
   useEffect(() => {
     if (adminMode) return undefined;
@@ -111,7 +175,11 @@ function App() {
       <Hero />
       <About />
       <Education />
-      <Projects />
+      <Projects
+        routeProjectSlug={routeProjectSlug}
+        routeCategory={historyCategory}
+        onProjectPathChange={handleProjectPathChange}
+      />
       <Skills />
       <Contact />
     </>

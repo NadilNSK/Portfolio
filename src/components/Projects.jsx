@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChartNoAxesCombined, Code2 } from 'lucide-react';
 import { initialProjectsData } from '../data/initialProjects';
-import { fetchPublishedProjectCounts, fetchPublishedProjectsByType } from '../lib/projectsApi';
+import {
+  fetchPublishedProjectCounts,
+  fetchPublishedProjects,
+  fetchPublishedProjectsByType,
+} from '../lib/projectsApi';
 import {
   filterPublishedProjects,
   getGroupedTechnologies,
@@ -17,6 +21,11 @@ import {
   formatProjectNumber,
   stepProjectIndex,
 } from '../lib/projectsShowcase';
+import {
+  buildProjectPath,
+  findProjectBySlug,
+  normalizePathname,
+} from '../lib/routes';
 import { isSupabaseConfigured } from '../lib/supabase';
 import ProjectCategoryNav from './projects/ProjectCategoryNav';
 import AnalyticsShowcase from './projects/AnalyticsShowcase';
@@ -42,16 +51,29 @@ function buildStaticDataset(explicitProjects) {
 export default function Projects({
   initialProjects = null,
   initialCategory = PROJECT_TYPES.SOFTWARE_ENGINEERING,
+  routeProjectSlug = null,
+  routeCategory = null,
+  onProjectPathChange = null,
 }) {
   const hasExplicitInitial = Array.isArray(initialProjects);
   const supabaseEnabled = !hasExplicitInitial && isSupabaseConfigured();
+  const normalizedRouteSlug = routeProjectSlug ? String(routeProjectSlug).trim().toLowerCase() : null;
 
   const staticBundle = useMemo(
     () => (supabaseEnabled ? null : buildStaticDataset(initialProjects)),
     [initialProjects, supabaseEnabled]
   );
 
-  const [activeCategory, setActiveCategory] = useState(() => normalizeProjectType(initialCategory));
+  const initialRouteMatch = useMemo(
+    () => (staticBundle && normalizedRouteSlug ? findProjectBySlug(staticBundle.byType, normalizedRouteSlug) : null),
+    [staticBundle, normalizedRouteSlug]
+  );
+
+  const [activeCategory, setActiveCategory] = useState(() => (
+    initialRouteMatch
+      ? initialRouteMatch.category
+      : normalizeProjectType(routeCategory || initialCategory)
+  ));
   const [projectsByType, setProjectsByType] = useState(() => (
     staticBundle ? staticBundle.byType : {}
   ));
@@ -67,24 +89,52 @@ export default function Projects({
   const [countsLoading, setCountsLoading] = useState(() => supabaseEnabled);
   const [loading, setLoading] = useState(() => supabaseEnabled);
   const [error, setError] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(() => (
+    initialRouteMatch ? initialRouteMatch.index : 0
+  ));
   const [activeScreenshotIndex, setActiveScreenshotIndex] = useState(0);
   const [orientationByUrl, setOrientationByUrl] = useState({});
 
   const thumbRefs = useRef([]);
+  const carouselTrackRef = useRef(null);
   const featuredImgRef = useRef(null);
-  const hasInteractedRef = useRef(false);
+  const hasInteractedRef = useRef(Boolean(initialRouteMatch));
   const touchStartRef = useRef(null);
   const activeProjectIdRef = useRef('');
   const activeCategoryRef = useRef(activeCategory);
   const cacheRef = useRef(staticBundle ? { ...staticBundle.byType } : {});
   const refreshingRef = useRef(false);
+  const initialRouteSlugRef = useRef(normalizedRouteSlug);
+  const lastSyncedSlugRef = useRef(normalizedRouteSlug);
 
   useEffect(() => {
     activeCategoryRef.current = activeCategory;
   }, [activeCategory]);
 
-  const fetchCategoryLive = useCallback(async (categoryType, { showSpinner = true, preserveSelection = false } = {}) => {
+  const syncUrlForProject = useCallback((slug, category, { replace = false } = {}) => {
+    const cleanSlug = slug ? String(slug).trim().toLowerCase() : null;
+    const nextPath = cleanSlug ? buildProjectPath(cleanSlug) : '/projects';
+    const historyState = { projectSlug: cleanSlug, projectCategory: category || null };
+    lastSyncedSlugRef.current = cleanSlug;
+
+    if (typeof onProjectPathChange === 'function') {
+      onProjectPathChange(nextPath, { replace, state: historyState });
+      return;
+    }
+
+    if (typeof window !== 'undefined' && window.history) {
+      const normalizedCurrent = normalizePathname(window.location.pathname);
+      if (normalizedCurrent !== nextPath) {
+        const method = replace ? 'replaceState' : 'pushState';
+        window.history[method](historyState, '', nextPath);
+      }
+    }
+  }, [onProjectPathChange]);
+
+  const fetchCategoryLive = useCallback(async (
+    categoryType,
+    { showSpinner = true, preserveSelection = false, syncUrlOnLoad = false } = {}
+  ) => {
     if (!supabaseEnabled) return;
     const normalizedType = normalizeProjectType(categoryType);
     if (showSpinner) setLoading(true);
@@ -117,6 +167,13 @@ export default function Projects({
         if (!preserveSelection) {
           setActiveScreenshotIndex(0);
         }
+        if (syncUrlOnLoad) {
+          if (published[0]?.slug) {
+            syncUrlForProject(published[0].slug, normalizedType);
+          } else if (lastSyncedSlugRef.current) {
+            syncUrlForProject(null, normalizedType);
+          }
+        }
       }
     } catch (err) {
       if (activeCategoryRef.current === normalizedType) {
@@ -127,31 +184,69 @@ export default function Projects({
         setLoading(false);
       }
     }
-  }, [supabaseEnabled]);
+  }, [supabaseEnabled, syncUrlForProject]);
 
   useEffect(() => {
     if (!supabaseEnabled) return undefined;
     let active = true;
     const initialType = activeCategoryRef.current;
+    const initialSlug = initialRouteSlugRef.current;
 
     refreshingRef.current = true;
-    Promise.all([
-      fetchPublishedProjectsByType(initialType),
-      fetchPublishedProjectCounts().catch(() => null),
-    ])
-      .then(([published, liveCounts]) => {
-        if (!active) return;
-        cacheRef.current[initialType] = published;
-        setProjectsByType((prev) => ({ ...prev, [initialType]: published }));
-        if (liveCounts) {
-          setCounts(liveCounts);
-        } else {
-          setCounts((prev) => ({ ...prev, [initialType]: published.length }));
-        }
-        setActiveIndex((prev) => clampProjectIndex(prev, published.length));
-        setActiveScreenshotIndex(0);
-        setError('');
-      })
+    const loadInitial = initialSlug
+      ? fetchPublishedProjects().then((allPublished) => {
+          if (!active) return;
+          const byType = {
+            [PROJECT_TYPES.SOFTWARE_ENGINEERING]: filterPublishedProjects(
+              allPublished,
+              PROJECT_TYPES.SOFTWARE_ENGINEERING
+            ),
+            [PROJECT_TYPES.DATA_ANALYTICS]: filterPublishedProjects(
+              allPublished,
+              PROJECT_TYPES.DATA_ANALYTICS
+            ),
+          };
+          cacheRef.current = byType;
+          setProjectsByType(byType);
+          setCounts({
+            [PROJECT_TYPES.SOFTWARE_ENGINEERING]: byType[PROJECT_TYPES.SOFTWARE_ENGINEERING].length,
+            [PROJECT_TYPES.DATA_ANALYTICS]: byType[PROJECT_TYPES.DATA_ANALYTICS].length,
+            total: allPublished.length,
+          });
+
+          const targetSlug = lastSyncedSlugRef.current || initialSlug;
+          const match = findProjectBySlug(byType, targetSlug);
+          if (match) {
+            hasInteractedRef.current = true;
+            activeCategoryRef.current = match.category;
+            setActiveCategory(match.category);
+            setActiveIndex(match.index);
+            setActiveScreenshotIndex(0);
+          } else {
+            const fallbackList = byType[initialType] || [];
+            setActiveIndex((prev) => clampProjectIndex(prev, fallbackList.length));
+            setActiveScreenshotIndex(0);
+          }
+          setError('');
+        })
+      : Promise.all([
+          fetchPublishedProjectsByType(initialType),
+          fetchPublishedProjectCounts().catch(() => null),
+        ]).then(([published, liveCounts]) => {
+          if (!active) return;
+          cacheRef.current[initialType] = published;
+          setProjectsByType((prev) => ({ ...prev, [initialType]: published }));
+          if (liveCounts) {
+            setCounts(liveCounts);
+          } else {
+            setCounts((prev) => ({ ...prev, [initialType]: published.length }));
+          }
+          setActiveIndex((prev) => clampProjectIndex(prev, published.length));
+          setActiveScreenshotIndex(0);
+          setError('');
+        });
+
+    loadInitial
       .catch((err) => {
         if (!active) return;
         setError(err?.message || 'Unable to load projects right now.');
@@ -201,6 +296,104 @@ export default function Projects({
     };
   }, [supabaseEnabled]);
 
+  useEffect(() => {
+    if (normalizedRouteSlug === lastSyncedSlugRef.current) {
+      if (!normalizedRouteSlug && routeCategory) {
+        const targetCat = normalizeProjectType(routeCategory);
+        if (targetCat !== activeCategoryRef.current) {
+          queueMicrotask(() => {
+            activeCategoryRef.current = targetCat;
+            setActiveCategory(targetCat);
+            setActiveIndex(0);
+            setActiveScreenshotIndex(0);
+          });
+        }
+      }
+      return undefined;
+    }
+
+    lastSyncedSlugRef.current = normalizedRouteSlug;
+
+    if (!normalizedRouteSlug) {
+      const fallbackCat = routeCategory
+        ? normalizeProjectType(routeCategory)
+        : normalizeProjectType(initialCategory);
+      queueMicrotask(() => {
+        activeCategoryRef.current = fallbackCat;
+        setActiveCategory(fallbackCat);
+        setActiveIndex(0);
+        setActiveScreenshotIndex(0);
+      });
+      return undefined;
+    }
+
+    const cachedMatch = findProjectBySlug(cacheRef.current, normalizedRouteSlug);
+    if (cachedMatch) {
+      queueMicrotask(() => {
+        hasInteractedRef.current = true;
+        activeCategoryRef.current = cachedMatch.category;
+        setActiveCategory(cachedMatch.category);
+        setActiveIndex(cachedMatch.index);
+        setActiveScreenshotIndex(0);
+        setLoading(false);
+        setError('');
+      });
+      return undefined;
+    }
+
+    if (!supabaseEnabled) return undefined;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) {
+        setLoading(true);
+        setError('');
+      }
+    });
+
+    fetchPublishedProjects()
+      .then((allPublished) => {
+        if (!active) return;
+        const byType = {
+          [PROJECT_TYPES.SOFTWARE_ENGINEERING]: filterPublishedProjects(
+            allPublished,
+            PROJECT_TYPES.SOFTWARE_ENGINEERING
+          ),
+          [PROJECT_TYPES.DATA_ANALYTICS]: filterPublishedProjects(
+            allPublished,
+            PROJECT_TYPES.DATA_ANALYTICS
+          ),
+        };
+        cacheRef.current = byType;
+        setProjectsByType(byType);
+        setCounts({
+          [PROJECT_TYPES.SOFTWARE_ENGINEERING]: byType[PROJECT_TYPES.SOFTWARE_ENGINEERING].length,
+          [PROJECT_TYPES.DATA_ANALYTICS]: byType[PROJECT_TYPES.DATA_ANALYTICS].length,
+          total: allPublished.length,
+        });
+        setCountsLoading(false);
+
+        const liveMatch = findProjectBySlug(byType, normalizedRouteSlug);
+        if (liveMatch) {
+          hasInteractedRef.current = true;
+          activeCategoryRef.current = liveMatch.category;
+          setActiveCategory(liveMatch.category);
+          setActiveIndex(liveMatch.index);
+          setActiveScreenshotIndex(0);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err?.message || 'Unable to load projects right now.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [initialCategory, normalizedRouteSlug, routeCategory, supabaseEnabled]);
+
   const handleSelectCategory = useCallback((nextCategory) => {
     const normalized = normalizeProjectType(nextCategory);
     if (normalized === activeCategory) return;
@@ -212,14 +405,24 @@ export default function Projects({
     setActiveScreenshotIndex(0);
     setError('');
 
-    if (supabaseEnabled) {
-      if (Array.isArray(cacheRef.current[normalized])) {
-        setLoading(false);
-      } else {
-        fetchCategoryLive(normalized, { showSpinner: true, preserveSelection: false });
+    const cachedList = cacheRef.current[normalized];
+    if (!supabaseEnabled || Array.isArray(cachedList)) {
+      setLoading(false);
+      const list = Array.isArray(cachedList) ? cachedList : [];
+      if (list[0]?.slug) {
+        syncUrlForProject(list[0].slug, normalized);
+      } else if (lastSyncedSlugRef.current) {
+        syncUrlForProject(null, normalized);
       }
+      return;
     }
-  }, [activeCategory, fetchCategoryLive, supabaseEnabled]);
+
+    fetchCategoryLive(normalized, {
+      showSpinner: true,
+      preserveSelection: false,
+      syncUrlOnLoad: true,
+    });
+  }, [activeCategory, fetchCategoryLive, supabaseEnabled, syncUrlForProject]);
 
   const projects = useMemo(
     () => projectsByType[activeCategory] || [],
@@ -263,35 +466,45 @@ export default function Projects({
 
   const selectProject = useCallback((nextIndex) => {
     hasInteractedRef.current = true;
-    setActiveIndex(clampProjectIndex(nextIndex, projects.length));
+    const clamped = clampProjectIndex(nextIndex, projects.length);
+    setActiveIndex(clamped);
     setActiveScreenshotIndex(0);
-  }, [projects.length]);
+    const nextProject = projects[clamped];
+    if (nextProject?.slug) {
+      syncUrlForProject(nextProject.slug, activeCategory);
+    }
+  }, [activeCategory, projects, syncUrlForProject]);
 
   const goPrevious = useCallback(() => {
     if (projects.length <= 1) return;
-    hasInteractedRef.current = true;
-    setActiveIndex((prev) => stepProjectIndex(prev, -1, projects.length));
-    setActiveScreenshotIndex(0);
-  }, [projects.length]);
+    selectProject(stepProjectIndex(safeActiveIndex, -1, projects.length));
+  }, [projects.length, safeActiveIndex, selectProject]);
 
   const goNext = useCallback(() => {
     if (projects.length <= 1) return;
-    hasInteractedRef.current = true;
-    setActiveIndex((prev) => stepProjectIndex(prev, 1, projects.length));
-    setActiveScreenshotIndex(0);
-  }, [projects.length]);
+    selectProject(stepProjectIndex(safeActiveIndex, 1, projects.length));
+  }, [projects.length, safeActiveIndex, selectProject]);
 
   useEffect(() => {
     if (!hasInteractedRef.current) return;
     const node = thumbRefs.current[safeActiveIndex];
-    if (!node || typeof node.scrollIntoView !== 'function') return;
+    if (!node) return;
     const reduced = typeof window !== 'undefined'
       && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    node.scrollIntoView({
-      behavior: reduced ? 'auto' : 'smooth',
-      inline: 'center',
-      block: 'nearest',
-    });
+    const track = carouselTrackRef.current;
+    if (track && typeof track.scrollTo === 'function') {
+      const targetLeft = node.offsetLeft - (track.clientWidth - node.offsetWidth) / 2;
+      track.scrollTo({
+        left: Math.max(0, targetLeft),
+        behavior: reduced ? 'auto' : 'smooth',
+      });
+    } else if (typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({
+        behavior: reduced ? 'auto' : 'smooth',
+        inline: 'center',
+        block: 'nearest',
+      });
+    }
   }, [safeActiveIndex]);
 
   const handleCarouselKeyDown = (event) => {
@@ -636,6 +849,7 @@ export default function Projects({
                       </button>
 
                       <div
+                        ref={carouselTrackRef}
                         className="projects-carousel-track"
                         data-count={projects.length}
                         role="listbox"
