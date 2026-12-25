@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 
-const DEFAULT_TITLES = ['Developer', 'Software Engineer', 'Full Stack Developer'];
+const DEFAULT_TITLES = ['Full-Stack Developer', 'Data Analyst'];
 
 const TYPE_SPEED_MS = 78;
 const DELETE_SPEED_MS = 44;
-const HOLD_FULL_MS = 1650;
+const HOLD_FULL_MS = 1800;
 const HOLD_EMPTY_MS = 320;
 
 export default function AnimatedJobTitle({ titles = DEFAULT_TITLES }) {
@@ -28,7 +28,7 @@ export default function AnimatedJobTitle({ titles = DEFAULT_TITLES }) {
     if (reducedMotion) return undefined;
 
     const currentTitle = safeTitles[titleIndex % safeTitles.length];
-    let delay = isDeleting ? DELETE_SPEED_MS : TYPE_SPEED_MS;
+    const delay = isDeleting ? DELETE_SPEED_MS : TYPE_SPEED_MS;
     let timerId;
 
     if (!isDeleting && charCount === currentTitle.length) {
@@ -48,11 +48,15 @@ export default function AnimatedJobTitle({ titles = DEFAULT_TITLES }) {
   }, [charCount, isDeleting, titleIndex, safeTitles, reducedMotion]);
 
   const currentFull = reducedMotion
-    ? safeTitles[safeTitles.length - 1]
+    ? safeTitles[0]
     : safeTitles[titleIndex % safeTitles.length];
   const visibleText = reducedMotion ? currentFull : currentFull.slice(0, charCount);
+  const longestTitle = safeTitles.reduce(
+    (longest, item) => (item.length > longest.length ? item : longest),
+    safeTitles[0] || ''
+  );
 
-  // Color contrast: keep leading words crisp white and highlight the final role word in neon lime/emerald
+  // Color contrast: keep leading words crisp white and highlight the final role word in neon green
   const lastSpace = currentFull.lastIndexOf(' ');
   const splitIdx = lastSpace === -1 ? 0 : lastSpace + 1;
   const leadPart = visibleText.slice(0, Math.min(visibleText.length, splitIdx));
@@ -64,9 +68,15 @@ export default function AnimatedJobTitle({ titles = DEFAULT_TITLES }) {
         I&apos;M A
       </span>
       <p className="job-title-text" aria-hidden="true">
-        {leadPart && <span className="job-title-lead">{leadPart}</span>}
-        {accentPart && <span className="job-title-accent">{accentPart}</span>}
-        {!reducedMotion && <span className="job-title-cursor" aria-hidden="true" />}
+        <span className="job-title-sizer" aria-hidden="true">
+          {longestTitle}
+          <span className="job-title-cursor job-title-cursor--sizer" aria-hidden="true" />
+        </span>
+        <span className="job-title-live">
+          {leadPart && <span className="job-title-lead">{leadPart}</span>}
+          {accentPart && <span className="job-title-accent">{accentPart}</span>}
+          {!reducedMotion && <span className="job-title-cursor" aria-hidden="true" />}
+        </span>
       </p>
     </div>
   );

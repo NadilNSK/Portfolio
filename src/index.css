@@ -200,14 +200,14 @@
         animation: show-content .7s ease-out both;
     }
 
-    .home-info { flex: 1 1 300px; min-width: 0; max-width: 460px; }
+    .home-info { flex: 1 1 260px; min-width: 0; max-width: 440px; }
     .home-img { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 
     .hero-visual-cluster {
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: clamp(12px, 1.6vw, 22px);
+        gap: clamp(14px, 1.6vw, 22px);
         max-width: 100%;
     }
 
@@ -302,7 +302,7 @@
 
     .portrait-stage {
         position: relative;
-        width: clamp(220px, 26vw, 385px);
+        width: clamp(210px, 24.5vw, 355px);
         aspect-ratio: 1200 / 896;
         container-type: inline-size;
         display: flex;
@@ -327,15 +327,17 @@
 
     .job-title-aside {
         flex: 0 0 auto;
-        width: clamp(148px, 13.5vw, 200px);
+        width: max-content;
+        max-width: 100%;
         min-height: 72px;
         display: flex;
         flex-direction: column;
         justify-content: center;
         align-items: flex-start;
-        padding-left: 12px;
+        padding-left: 14px;
         border-left: 2px solid rgba(132, 204, 22, 0.38);
         text-align: left;
+        overflow: visible;
     }
 
     .job-title-eyebrow {
@@ -344,16 +346,35 @@
         letter-spacing: 0.2em;
         color: rgba(163, 230, 53, 0.88);
         text-transform: uppercase;
-        margin-bottom: 3px;
+        margin-bottom: 4px;
     }
 
     .job-title-text {
+        display: grid;
+        align-items: center;
         font-family: 'Poppins', sans-serif;
-        font-size: clamp(1.05rem, 1.55vw, 1.46rem);
+        font-size: clamp(1rem, 1.35vw, 1.34rem);
         font-weight: 700;
-        line-height: 1.24;
+        line-height: 1.28;
         color: #ffffff;
-        min-height: 2.5em;
+        overflow: visible;
+    }
+
+    .job-title-sizer,
+    .job-title-live {
+        grid-area: 1 / 1;
+        white-space: nowrap;
+    }
+
+    .job-title-sizer {
+        visibility: hidden;
+        pointer-events: none;
+        user-select: none;
+    }
+
+    .job-title-cursor--sizer {
+        animation: none;
+        box-shadow: none;
     }
 
     .job-title-lead {
@@ -567,7 +588,11 @@
         font-size: var(--body-size);
         color: #c5ceca;
         line-height: 1.72;
-        margin-bottom: 0;
+        margin-bottom: 12px;
+    }
+
+    .about-info p:last-of-type {
+        margin-bottom: 20px;
     }
 
     .about-info .highlight {
@@ -3676,7 +3701,7 @@
         }
 
         .portrait-stage {
-            width: clamp(210px, 27vw, 345px);
+            width: clamp(210px, 24vw, 330px);
         }
     }
 
@@ -3735,9 +3760,10 @@
         .home-info h1 { font-size: clamp(1.75rem, 4.8vw, 2.35rem); }
         .home-info p { margin-inline: auto; }
         .home-info .btn-sci { justify-content: center; }
-        .hero-visual-cluster { gap: 14px; }
-        .portrait-stage { width: clamp(210px, 38vw, 320px); }
-        .job-title-aside { width: clamp(150px, 24vw, 200px); }
+        .hero-visual-cluster { gap: 16px; }
+        .portrait-stage { width: clamp(210px, 36vw, 310px); }
+        .job-title-aside { width: max-content; max-width: 100%; }
+        .job-title-text { font-size: clamp(1.02rem, 2.2vw, 1.24rem); }
         .about { min-height: auto; }
     }
 
@@ -3745,19 +3771,21 @@
         .hero-visual-cluster { flex-direction: column; gap: 10px; }
         .portrait-stage { width: min(82vw, 300px); }
         .job-title-aside {
-            width: 100%;
-            max-width: 280px;
+            width: auto;
+            max-width: 100%;
             min-height: 54px;
             align-items: center;
             text-align: center;
             padding-left: 0;
             border-left: none;
-            padding-top: 6px;
+            padding-top: 8px;
             border-top: 2px solid rgba(132, 204, 22, 0.34);
         }
         .job-title-text {
-            min-height: 1.35em;
-            font-size: clamp(1.05rem, 4.6vw, 1.32rem);
+            font-size: clamp(0.96rem, 4.3vw, 1.26rem);
+        }
+        .job-title-live {
+            text-align: center;
         }
     }
 
@@ -3795,7 +3823,7 @@
         :root { --page-gutter: 14px; }
         .home-info h1 { font-size: 1.62rem; }
         .portrait-stage { width: min(86vw, 268px); }
-        .job-title-text { font-size: 1rem; }
+        .job-title-text { font-size: 0.94rem; }
     }
 
     @media (max-height: 500px) and (max-width: 960px) and (orientation: landscape) {

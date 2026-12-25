@@ -11,13 +11,12 @@ export const navLinks = [
 
 export const heroData = {
   name: "Nadil Nandinu",
-  description: "Computing and Information Systems undergraduate at Sabaragamuwa University of Sri Lanka, focused on full-stack development, AI integration, and responsive UI/UX.",
+  description: "Computing and Information Systems undergraduate at Sabaragamuwa University of Sri Lanka, focused on full-stack development, data analytics, AI integration and building practical digital solutions.",
   cvUrl: '/nadil-nandinu-cv.pdf',
   cvFilename: 'Nadil-Nandinu-CV.pdf',
   jobTitles: [
-    'Developer',
-    'Software Engineer',
-    'Full Stack Developer'
+    'Full-Stack Developer',
+    'Data Analyst'
   ],
   socials: [
     { icon: "bx bxl-github", link: "https://github.com/NadilNSK" },
@@ -26,8 +25,8 @@ export const heroData = {
 };
 
 export const aboutData = {
-  role: 'Full Stack Developer Intern',
-  description: "I'm Nadil Nandinu, a BSc (Hons) in Computing and Information Systems undergraduate at Sabaragamuwa University of Sri Lanka. I build full-stack applications with React, Next.js, Node.js, Python, and Java, and work on AI integration, computer vision with YOLOv8, and responsive UI/UX design. I enjoy collaborating in Agile teams to create scalable applications and practical digital solutions.",
+  role: 'Full-Stack Developer & Data Analyst',
+  description: "I'm Nadil Nandinu, a BSc (Hons) in Computing and Information Systems undergraduate at Sabaragamuwa University of Sri Lanka.\n\nI develop full-stack applications and explore data analytics through data cleaning, exploratory data analysis, and interactive business intelligence dashboards.\n\nI work with technologies such as React, Next.js, Node.js, JavaScript, Python, Power BI, and Excel to build practical applications and transform data into meaningful insights.\n\nI enjoy combining software development and analytical thinking to create scalable applications and data-driven solutions.",
 };
 
 // Qualifications and credential links taken from the supplied CV.
