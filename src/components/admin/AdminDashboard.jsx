@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChartNoAxesCombined, Code2, Eye } from 'lucide-react';
 import { getSupabaseClient, isSupabaseConfigured } from '../../lib/supabase';
 import { signOutAdmin, verifyAdminSession } from '../../lib/adminAuth';
 import {
@@ -14,10 +15,12 @@ import {
   computeDashboardStats,
   getAllProjectTechnologies,
   getProjectMediaGallery,
+  PROJECT_TYPES,
   sortProjects,
 } from '../../lib/projectSchema';
 import AdminLogin from './AdminLogin';
 import ProjectForm from './ProjectForm';
+import ProjectPreviewModal from './ProjectPreviewModal';
 import './admin.css';
 
 function formatDate(iso) {
@@ -42,6 +45,8 @@ export default function AdminDashboard() {
   const [banner, setBanner] = useState({ type: '', text: '' });
   const [view, setView] = useState('list'); // 'list' | 'create' | 'edit'
   const [editingProject, setEditingProject] = useState(null);
+  const [previewProject, setPreviewProject] = useState(null);
+  const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'software_engineering' | 'data_analytics'
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'published' | 'draft' | 'featured'
   const [searchQuery, setSearchQuery] = useState('');
   const [busyRowId, setBusyRowId] = useState('');
@@ -99,8 +104,10 @@ export default function AdminDashboard() {
         setProjectsFetchCount(0);
         setView('list');
         setEditingProject(null);
+        setPreviewProject(null);
         setPendingDeleteId('');
         setSearchQuery('');
+        setTypeFilter('all');
         setStatusFilter('all');
         setBanner({ type: '', text: '' });
       } else if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
@@ -137,27 +144,35 @@ export default function AdminDashboard() {
 
   const stats = useMemo(() => computeDashboardStats(projects), [projects]);
 
+  const defaultCreateType = typeFilter === PROJECT_TYPES.DATA_ANALYTICS
+    ? PROJECT_TYPES.DATA_ANALYTICS
+    : PROJECT_TYPES.SOFTWARE_ENGINEERING;
+
   const nextDisplayOrder = useMemo(() => {
-    if (projects.length === 0) return 1;
-    return Math.max(...projects.map((p) => p.displayOrder || 0)) + 1;
-  }, [projects]);
+    const matching = projects.filter((p) => p.projectType === defaultCreateType);
+    if (matching.length === 0) return 1;
+    return Math.max(...matching.map((p) => p.displayOrder || 0)) + 1;
+  }, [projects, defaultCreateType]);
 
   const filteredProjects = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return projects.filter((project) => {
+      if (typeFilter !== 'all' && project.projectType !== typeFilter) return false;
       if (statusFilter === 'published' && project.status !== 'published') return false;
       if (statusFilter === 'draft' && project.status !== 'draft') return false;
       if (statusFilter === 'featured' && !project.isFeatured) return false;
       if (!query) return true;
       const searchable = [
         project.title,
+        project.subtitle,
         project.category,
+        project.projectType,
         project.shortSummary,
         ...getAllProjectTechnologies(project),
       ].join(' ').toLowerCase();
       return searchable.includes(query);
     });
-  }, [projects, searchQuery, statusFilter]);
+  }, [projects, searchQuery, statusFilter, typeFilter]);
 
   const handleAuthenticated = (user) => {
     setAuthState({ loading: false, isAdmin: true, user, error: '' });
@@ -173,8 +188,10 @@ export default function AdminDashboard() {
       setProjectsFetchCount(0);
       setView('list');
       setEditingProject(null);
+      setPreviewProject(null);
       setPendingDeleteId('');
       setSearchQuery('');
+      setTypeFilter('all');
       setStatusFilter('all');
       setBanner({ type: '', text: '' });
     } catch (err) {
@@ -200,6 +217,10 @@ export default function AdminDashboard() {
         type: 'success',
         text: `Created "${saved.title}" (${saved.status === 'published' ? 'Published' : 'Draft'}).`,
       });
+    }
+
+    if (typeFilter !== 'all' && saved.projectType !== typeFilter) {
+      setTypeFilter(saved.projectType);
     }
     if (
       (statusFilter === 'published' && saved.status !== 'published')
@@ -247,11 +268,11 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleMoveOrder = async (projectIndex, direction) => {
-    const targetIndex = projectIndex + direction;
-    if (targetIndex < 0 || targetIndex >= projects.length) return;
-    const projectA = projects[projectIndex];
-    const projectB = projects[targetIndex];
+  const handleMoveOrder = async (filteredIndex, direction) => {
+    const targetIndex = filteredIndex + direction;
+    if (targetIndex < 0 || targetIndex >= filteredProjects.length) return;
+    const projectA = filteredProjects[filteredIndex];
+    const projectB = filteredProjects[targetIndex];
     const [earlier, later] = direction < 0 ? [projectB, projectA] : [projectA, projectB];
     setBusyRowId(projectA.id);
     setBanner({ type: '', text: '' });
@@ -283,7 +304,6 @@ export default function AdminDashboard() {
       setPendingDeleteId('');
       setBanner({ type: 'success', text: `Deleted "${project.title}" from Supabase.` });
 
-      // Best-effort cleanup of Supabase Storage files no longer referenced by any remaining project.
       const remainingUrls = new Set(remainingProjects.flatMap((item) => getProjectMediaGallery(item)));
       const orphanUrls = getProjectMediaGallery(project).filter((url) => !remainingUrls.has(url));
       if (orphanUrls.length > 0) {
@@ -406,7 +426,7 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        <section className="admin-stats-grid" aria-label="Portfolio project statistics">
+        <section className="admin-stats-grid admin-stats-grid--six" aria-label="Portfolio project statistics">
           <article className="admin-stat-card">
             <span className="admin-stat-label">Total Projects</span>
             <strong className="admin-stat-value">{stats.total}</strong>
@@ -423,12 +443,21 @@ export default function AdminDashboard() {
             <span className="admin-stat-label">Featured</span>
             <strong className="admin-stat-value">{stats.featured}</strong>
           </article>
+          <article className="admin-stat-card">
+            <span className="admin-stat-label">Software Eng.</span>
+            <strong className="admin-stat-value">{stats.softwareEngineering}</strong>
+          </article>
+          <article className="admin-stat-card">
+            <span className="admin-stat-label">Data Analytics</span>
+            <strong className="admin-stat-value">{stats.dataAnalytics}</strong>
+          </article>
         </section>
 
         {view === 'create' || view === 'edit' ? (
           <ProjectForm
-            key={view === 'edit' ? editingProject?.id || 'edit' : 'create'}
+            key={view === 'edit' ? editingProject?.id || 'edit' : `create-${defaultCreateType}`}
             project={view === 'edit' ? editingProject : null}
+            defaultProjectType={defaultCreateType}
             nextDisplayOrder={nextDisplayOrder}
             onSave={handleSaveProject}
             onCancel={() => {
@@ -440,31 +469,54 @@ export default function AdminDashboard() {
           <section className="admin-panel" aria-labelledby="manage-projects-heading">
             <div className="admin-panel-header">
               <div>
-                <span className="admin-eyebrow">Supabase Database</span>
+                <span className="admin-eyebrow">Unified Supabase CMS</span>
                 <h1 id="manage-projects-heading">Manage Projects</h1>
               </div>
 
               <div className="admin-toolbar">
-                <div className="admin-filter-tabs" role="tablist" aria-label="Filter projects">
+                <div className="admin-filter-tabs" role="tablist" aria-label="Filter by project category">
                   {[
-                    ['all', `All (${stats.total})`],
-                    ['published', `Published (${stats.published})`],
-                    ['draft', `Drafts (${stats.drafts})`],
-                    ['featured', `Featured (${stats.featured})`],
+                    ['all', `All Projects (${stats.total})`],
+                    [PROJECT_TYPES.SOFTWARE_ENGINEERING, `Software Engineering (${stats.softwareEngineering})`],
+                    [PROJECT_TYPES.DATA_ANALYTICS, `Data Analytics (${stats.dataAnalytics})`],
                   ].map(([key, label]) => (
                     <button
                       key={key}
                       type="button"
                       role="tab"
-                      aria-selected={statusFilter === key}
-                      className={`admin-filter-tab${statusFilter === key ? ' is-active' : ''}`}
-                      onClick={() => setStatusFilter(key)}
+                      aria-selected={typeFilter === key}
+                      className={`admin-filter-tab${typeFilter === key ? ' is-active' : ''}`}
+                      onClick={() => setTypeFilter(key)}
                     >
                       {label}
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
 
+            <div className="admin-subtoolbar">
+              <div className="admin-filter-tabs" role="tablist" aria-label="Filter by publication status">
+                {[
+                  ['all', `All Status (${stats.total})`],
+                  ['published', `Published (${stats.published})`],
+                  ['draft', `Drafts (${stats.drafts})`],
+                  ['featured', `Featured (${stats.featured})`],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={statusFilter === key}
+                    className={`admin-filter-tab${statusFilter === key ? ' is-active' : ''}`}
+                    onClick={() => setStatusFilter(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="admin-toolbar">
                 <div className="admin-search-box">
                   <i className="bx bx-search" aria-hidden="true" />
                   <input
@@ -491,7 +543,7 @@ export default function AdminDashboard() {
 
             {!canReorder && projects.length > 1 && (
               <p className="admin-field-hint admin-reorder-note">
-                Clear filters and search to reorder project display sequence.
+                Clear status filters and search to reorder project display sequence.
               </p>
             )}
 
@@ -506,9 +558,11 @@ export default function AdminDashboard() {
                 <p>
                   {projects.length === 0
                     ? 'No projects in Supabase yet. Add your first project or run supabase/seed.sql.'
-                    : 'No projects match the current filter.'}
+                    : typeFilter === PROJECT_TYPES.DATA_ANALYTICS && stats.dataAnalytics === 0
+                      ? 'No Data Analytics projects yet. Click Add Project to create your first Power BI, SQL, or Excel analytics project.'
+                      : 'No projects match the current filter.'}
                 </p>
-                {projects.length === 0 && (
+                {(projects.length === 0 || (typeFilter === PROJECT_TYPES.DATA_ANALYTICS && stats.dataAnalytics === 0)) && (
                   <button
                     type="button"
                     className="admin-btn admin-btn--primary"
@@ -518,7 +572,9 @@ export default function AdminDashboard() {
                     }}
                   >
                     <i className="bx bx-plus" aria-hidden="true" />
-                    Create First Project
+                    {typeFilter === PROJECT_TYPES.DATA_ANALYTICS
+                      ? 'Add First Data Analytics Project'
+                      : 'Create First Project'}
                   </button>
                 )}
               </div>
@@ -526,6 +582,7 @@ export default function AdminDashboard() {
               <div className="admin-project-list">
                 {filteredProjects.map((project, idx) => {
                   const isBusy = busyRowId === project.id;
+                  const isAnalytics = project.projectType === PROJECT_TYPES.DATA_ANALYTICS;
                   const techCount = getAllProjectTechnologies(project).length;
                   const confirmOpen = pendingDeleteId === project.id;
 
@@ -544,6 +601,12 @@ export default function AdminDashboard() {
 
                       <div className="admin-project-meta">
                         <div className="admin-project-topline">
+                          <span className={`admin-type-pill admin-type-pill--${project.projectType}`}>
+                            {isAnalytics
+                              ? <ChartNoAxesCombined size={12} aria-hidden="true" />
+                              : <Code2 size={12} aria-hidden="true" />}
+                            {isAnalytics ? 'Data Analytics' : 'Software Engineering'}
+                          </span>
                           <span className={`admin-status-pill admin-status-pill--${project.status}`}>
                             {project.status === 'published' ? 'Published' : 'Draft'}
                           </span>
@@ -561,14 +624,26 @@ export default function AdminDashboard() {
 
                         <div className="admin-project-submeta">
                           <span>{techCount} tech {techCount === 1 ? 'badge' : 'badges'}</span>
-                          <span>{project.keyFeatures.length} features</span>
+                          {isAnalytics ? (
+                            <>
+                              <span>{project.keyMetrics.length} KPIs</span>
+                              <span>{project.keyFindings.length} findings</span>
+                            </>
+                          ) : (
+                            <span>{project.keyFeatures.length} features</span>
+                          )}
                           <span>Updated {formatDate(project.updatedAt)}</span>
                           {project.githubUrl && (
                             <a href={project.githubUrl} target="_blank" rel="noreferrer">
                               GitHub ↗
                             </a>
                           )}
-                          {project.liveDemoUrl && (
+                          {isAnalytics && project.dashboardUrl && (
+                            <a href={project.dashboardUrl} target="_blank" rel="noreferrer">
+                              Dashboard ↗
+                            </a>
+                          )}
+                          {!isAnalytics && project.liveDemoUrl && (
                             <a href={project.liveDemoUrl} target="_blank" rel="noreferrer">
                               Live Demo ↗
                             </a>
@@ -599,6 +674,16 @@ export default function AdminDashboard() {
                             <i className="bx bx-chevron-down" aria-hidden="true" />
                           </button>
                         </div>
+
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn--ghost admin-btn--sm"
+                          disabled={isBusy}
+                          onClick={() => setPreviewProject(project)}
+                        >
+                          <Eye size={15} aria-hidden="true" />
+                          Preview
+                        </button>
 
                         <button
                           type="button"
@@ -676,6 +761,13 @@ export default function AdminDashboard() {
           </section>
         )}
       </main>
+
+      {previewProject && (
+        <ProjectPreviewModal
+          project={previewProject}
+          onClose={() => setPreviewProject(null)}
+        />
+      )}
     </div>
   );
 }

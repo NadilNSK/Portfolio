@@ -1,25 +1,39 @@
 import { useMemo, useRef, useState } from 'react';
+import { ChartNoAxesCombined, Code2, ShieldAlert } from 'lucide-react';
 import {
   ALLOWED_IMAGE_MIME_TYPES,
+  ANALYTICS_TECH_SUGGESTIONS,
   createEmptyProjectForm,
-  PROJECT_CATEGORIES,
+  getCategoriesForType,
+  normalizeProjectType,
+  normalizeScreenshotItems,
+  PROJECT_TYPES,
   slugifyTitle,
   toProjectPayload,
   validateImageFile,
 } from '../../lib/projectSchema';
 import { deleteProjectImageByUrl, uploadProjectImage } from '../../lib/projectsApi';
 import TagListEditor from './TagListEditor';
+import KeyMetricsEditor from './KeyMetricsEditor';
+import FindingsEditor from './FindingsEditor';
 
-function buildInitialState(project, nextDisplayOrder) {
-  if (!project) return createEmptyProjectForm(nextDisplayOrder);
+function buildInitialState(project, nextDisplayOrder, defaultProjectType) {
+  if (!project) return createEmptyProjectForm(nextDisplayOrder, defaultProjectType);
+  const projectType = normalizeProjectType(project.projectType);
+  const categories = getCategoriesForType(projectType);
+  const screenshotItems = normalizeScreenshotItems(project.screenshotItems ?? project.screenshots);
+
   return {
+    projectType,
     title: project.title || '',
+    subtitle: project.subtitle || '',
     slug: project.slug || '',
-    category: project.category || PROJECT_CATEGORIES[0],
+    category: project.category || categories[0],
     shortSummary: project.shortSummary || '',
     detailedDescription: project.detailedDescription || '',
     thumbnailUrl: project.thumbnailUrl || '',
-    screenshots: [...(project.screenshots || [])],
+    screenshotItems,
+    screenshots: screenshotItems.map((item) => item.url),
     keyFeatures: [...(project.keyFeatures || [])],
     frontendTech: [...(project.frontendTech || [])],
     backendTech: [...(project.backendTech || [])],
@@ -27,6 +41,18 @@ function buildInitialState(project, nextDisplayOrder) {
     toolsApis: [...(project.toolsApis || [])],
     githubUrl: project.githubUrl || '',
     liveDemoUrl: project.liveDemoUrl || '',
+    businessProblem: project.businessProblem || '',
+    projectObjectives: [...(project.projectObjectives || [])],
+    datasetInformation: project.datasetInformation || '',
+    dataCleaning: project.dataCleaning || '',
+    methodology: project.methodology || '',
+    keyMetrics: [...(project.keyMetrics || [])],
+    keyFindings: [...(project.keyFindings || [])],
+    recommendations: [...(project.recommendations || [])],
+    dashboardUrl: project.dashboardUrl || '',
+    dashboardEmbedUrl: project.dashboardEmbedUrl || '',
+    enableDashboardEmbed: Boolean(project.enableDashboardEmbed),
+    caseStudyUrl: project.caseStudyUrl || '',
     isFeatured: Boolean(project.isFeatured),
     status: project.status === 'published' ? 'published' : 'draft',
     displayOrder: project.displayOrder ?? nextDisplayOrder,
@@ -35,15 +61,18 @@ function buildInitialState(project, nextDisplayOrder) {
 
 export default function ProjectForm({
   project = null,
+  defaultProjectType = PROJECT_TYPES.SOFTWARE_ENGINEERING,
   nextDisplayOrder = 1,
   onSave,
   onCancel,
 }) {
   const isEditing = Boolean(project?.id);
-  const [form, setForm] = useState(() => buildInitialState(project, nextDisplayOrder));
+  const [form, setForm] = useState(() => buildInitialState(project, nextDisplayOrder, defaultProjectType));
   const [customCategory, setCustomCategory] = useState(() => {
-    const initialCat = project?.category || PROJECT_CATEGORIES[0];
-    return !PROJECT_CATEGORIES.includes(initialCat);
+    const initialType = normalizeProjectType(project?.projectType || defaultProjectType);
+    const categories = getCategoriesForType(initialType);
+    const initialCat = project?.category || categories[0];
+    return !categories.includes(initialCat);
   });
   const [fieldErrors, setFieldErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
@@ -55,6 +84,8 @@ export default function ProjectForm({
   const sessionUploadsRef = useRef(new Set());
   const removedSavedUrlsRef = useRef(new Set());
 
+  const isAnalytics = form.projectType === PROJECT_TYPES.DATA_ANALYTICS;
+  const availableCategories = useMemo(() => getCategoriesForType(form.projectType), [form.projectType]);
   const computedSlug = useMemo(() => slugifyTitle(form.slug || form.title), [form.slug, form.title]);
 
   const setField = (key, value) => {
@@ -68,6 +99,21 @@ export default function ProjectForm({
     }
   };
 
+  const handleProjectTypeChange = (nextType) => {
+    const normalized = normalizeProjectType(nextType);
+    if (normalized === form.projectType) return;
+    const nextCategories = getCategoriesForType(normalized);
+    const currentInNext = nextCategories.includes(form.category);
+
+    setForm((prev) => ({
+      ...prev,
+      projectType: normalized,
+      category: currentInNext ? prev.category : nextCategories[0],
+    }));
+    setCustomCategory(false);
+    setFieldErrors({});
+  };
+
   const handleCategorySelect = (value) => {
     if (value === '__custom__') {
       setCustomCategory(true);
@@ -76,6 +122,12 @@ export default function ProjectForm({
       setCustomCategory(false);
       setField('category', value);
     }
+  };
+
+  const addQuickAnalyticsTech = (tech) => {
+    const exists = form.toolsApis.some((item) => item.toLowerCase() === tech.toLowerCase());
+    if (exists) return;
+    setField('toolsApis', [...form.toolsApis, tech]);
   };
 
   const handleThumbnailUpload = async (event) => {
@@ -89,15 +141,23 @@ export default function ProjectForm({
       return;
     }
 
+    const folder = isAnalytics ? 'analytics-thumbnails' : 'thumbnails';
     setUploadState({ busy: true, error: '', message: 'Uploading thumbnail...' });
     try {
-      const { publicUrl } = await uploadProjectImage(file, 'thumbnails');
+      const { publicUrl } = await uploadProjectImage(file, folder);
       sessionUploadsRef.current.add(publicUrl);
-      setForm((prev) => ({
-        ...prev,
-        thumbnailUrl: publicUrl,
-        screenshots: prev.screenshots.includes(publicUrl) ? prev.screenshots : [publicUrl, ...prev.screenshots],
-      }));
+      setForm((prev) => {
+        const exists = prev.screenshotItems.some((item) => item.url === publicUrl);
+        const nextItems = exists
+          ? prev.screenshotItems
+          : [{ url: publicUrl, caption: isAnalytics ? 'Overview' : '' }, ...prev.screenshotItems];
+        return {
+          ...prev,
+          thumbnailUrl: publicUrl,
+          screenshotItems: nextItems,
+          screenshots: nextItems.map((item) => item.url),
+        };
+      });
       setUploadState({ busy: false, error: '', message: 'Thumbnail uploaded to Supabase Storage.' });
     } catch (err) {
       setUploadState({ busy: false, error: err?.message || 'Thumbnail upload failed.', message: '' });
@@ -117,44 +177,64 @@ export default function ProjectForm({
       }
     }
 
-    setUploadState({ busy: true, error: '', message: `Uploading ${files.length} screenshot${files.length > 1 ? 's' : ''}...` });
+    const folder = isAnalytics ? 'analytics-dashboards' : 'screenshots';
+    setUploadState({
+      busy: true,
+      error: '',
+      message: `Uploading ${files.length} screenshot${files.length > 1 ? 's' : ''}...`,
+    });
     try {
-      const uploadedUrls = [];
+      const uploadedItems = [];
       for (const file of files) {
-        const { publicUrl } = await uploadProjectImage(file, 'screenshots');
+        const { publicUrl } = await uploadProjectImage(file, folder);
         sessionUploadsRef.current.add(publicUrl);
-        uploadedUrls.push(publicUrl);
+        uploadedItems.push({ url: publicUrl, caption: '' });
       }
 
       setForm((prev) => {
-        const merged = [...prev.screenshots];
-        for (const url of uploadedUrls) {
-          if (!merged.includes(url)) merged.push(url);
+        const existingUrls = new Set(prev.screenshotItems.map((item) => item.url));
+        const merged = [...prev.screenshotItems];
+        for (const item of uploadedItems) {
+          if (!existingUrls.has(item.url)) {
+            existingUrls.add(item.url);
+            merged.push(item);
+          }
         }
         return {
           ...prev,
-          thumbnailUrl: prev.thumbnailUrl || uploadedUrls[0] || '',
-          screenshots: merged,
+          thumbnailUrl: prev.thumbnailUrl || uploadedItems[0]?.url || '',
+          screenshotItems: merged,
+          screenshots: merged.map((item) => item.url),
         };
       });
 
       setUploadState({
         busy: false,
         error: '',
-        message: `Uploaded ${uploadedUrls.length} screenshot${uploadedUrls.length > 1 ? 's' : ''}.`,
+        message: `Uploaded ${uploadedItems.length} screenshot${uploadedItems.length > 1 ? 's' : ''}.`,
       });
     } catch (err) {
       setUploadState({ busy: false, error: err?.message || 'Screenshot upload failed.', message: '' });
     }
   };
 
+  const updateScreenshotCaption = (index, caption) => {
+    setForm((prev) => {
+      const nextItems = prev.screenshotItems.map((item, idx) => (
+        idx === index ? { ...item, caption } : item
+      ));
+      return { ...prev, screenshotItems: nextItems };
+    });
+  };
+
   const removeScreenshot = async (urlToRemove) => {
     setForm((prev) => {
-      const remaining = prev.screenshots.filter((url) => url !== urlToRemove);
+      const remaining = prev.screenshotItems.filter((item) => item.url !== urlToRemove);
       return {
         ...prev,
-        screenshots: remaining,
-        thumbnailUrl: prev.thumbnailUrl === urlToRemove ? (remaining[0] || '') : prev.thumbnailUrl,
+        screenshotItems: remaining,
+        screenshots: remaining.map((item) => item.url),
+        thumbnailUrl: prev.thumbnailUrl === urlToRemove ? (remaining[0]?.url || '') : prev.thumbnailUrl,
       };
     });
 
@@ -163,11 +243,9 @@ export default function ProjectForm({
       try {
         await deleteProjectImageByUrl(urlToRemove);
       } catch {
-        // Removing the URL from the form still succeeds if storage cleanup fails
+        // Removing URL from form state still succeeds if storage object was already removed
       }
     } else {
-      // Defer storage deletion for previously saved media until the form is saved
-      // so cancelling an edit never breaks live project images.
       removedSavedUrlsRef.current.add(urlToRemove);
     }
   };
@@ -184,11 +262,15 @@ export default function ProjectForm({
 
   const moveScreenshot = (index, direction) => {
     const target = index + direction;
-    if (target < 0 || target >= form.screenshots.length) return;
+    if (target < 0 || target >= form.screenshotItems.length) return;
     setForm((prev) => {
-      const next = [...prev.screenshots];
+      const next = [...prev.screenshotItems];
       [next[index], next[target]] = [next[target], next[index]];
-      return { ...prev, screenshots: next };
+      return {
+        ...prev,
+        screenshotItems: next,
+        screenshots: next.map((item) => item.url),
+      };
     });
   };
 
@@ -208,7 +290,10 @@ export default function ProjectForm({
       await onSave(candidate, project?.id || null);
 
       const retainedUrls = new Set(
-        [validation.payload.thumbnail_url, ...(validation.payload.screenshots || [])].filter(Boolean)
+        [
+          validation.payload.thumbnail_url,
+          ...normalizeScreenshotItems(validation.payload.screenshots).map((item) => item.url),
+        ].filter(Boolean)
       );
       const staleUrls = new Set(removedSavedUrlsRef.current);
       if (project?.thumbnailUrl && !retainedUrls.has(project.thumbnailUrl)) {
@@ -264,8 +349,52 @@ export default function ProjectForm({
         }}
         noValidate
       >
+        {/* Project Type Selection */}
         <div className="admin-form-section">
-          <h3>1. Project Identity</h3>
+          <h3>Project Type</h3>
+          <p className="admin-field-hint">
+            Choose whether this entry belongs to Software Engineering or Data Analytics &amp; Business Intelligence.
+          </p>
+          <div className="admin-type-selector" role="radiogroup" aria-label="Project Type">
+            <button
+              id="proj-type-software"
+              type="button"
+              role="radio"
+              aria-checked={!isAnalytics}
+              className={`admin-type-option${!isAnalytics ? ' is-selected' : ''}`}
+              onClick={() => handleProjectTypeChange(PROJECT_TYPES.SOFTWARE_ENGINEERING)}
+            >
+              <span className="admin-type-option-icon">
+                <Code2 size={20} aria-hidden="true" />
+              </span>
+              <span className="admin-type-option-copy">
+                <strong>Software Engineering</strong>
+                <small>Full-Stack | Web | Applications</small>
+              </span>
+            </button>
+
+            <button
+              id="proj-type-analytics"
+              type="button"
+              role="radio"
+              aria-checked={isAnalytics}
+              className={`admin-type-option${isAnalytics ? ' is-selected' : ''}`}
+              onClick={() => handleProjectTypeChange(PROJECT_TYPES.DATA_ANALYTICS)}
+            >
+              <span className="admin-type-option-icon">
+                <ChartNoAxesCombined size={20} aria-hidden="true" />
+              </span>
+              <span className="admin-type-option-copy">
+                <strong>Data Analytics</strong>
+                <small>Power BI | SQL | Excel</small>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Section 1: Basic Information */}
+        <div className="admin-form-section">
+          <h3>1. {isAnalytics ? 'Basic Information' : 'Project Identity'}</h3>
           <div className="admin-form-grid">
             <div className="admin-field">
               <label htmlFor="proj-title">Project Title *</label>
@@ -274,7 +403,7 @@ export default function ProjectForm({
                 type="text"
                 value={form.title}
                 onChange={(e) => setField('title', e.target.value)}
-                placeholder="e.g. Developer Portfolio Website"
+                placeholder={isAnalytics ? 'e.g. Executive Sales Performance Dashboard' : 'e.g. Developer Portfolio Website'}
                 maxLength={140}
                 required
               />
@@ -289,7 +418,7 @@ export default function ProjectForm({
                 value={customCategory ? '__custom__' : form.category}
                 onChange={(e) => handleCategorySelect(e.target.value)}
               >
-                {PROJECT_CATEGORIES.map((cat) => (
+                {availableCategories.map((cat) => (
                   <option key={cat} value={cat}>{cat}</option>
                 ))}
                 <option value="__custom__">Custom Category...</option>
@@ -309,6 +438,21 @@ export default function ProjectForm({
             </div>
           </div>
 
+          {isAnalytics && (
+            <div className="admin-field">
+              <label htmlFor="proj-subtitle">Project Subtitle</label>
+              <input
+                id="proj-subtitle"
+                type="text"
+                value={form.subtitle}
+                onChange={(e) => setField('subtitle', e.target.value)}
+                placeholder="e.g. Multi-Region Retail Revenue & Margin Analysis in Power BI"
+                maxLength={180}
+              />
+              {fieldErrors.subtitle && <span className="admin-field-error">{fieldErrors.subtitle}</span>}
+            </div>
+          )}
+
           <div className="admin-field">
             <label htmlFor="proj-summary">Short Summary *</label>
             <textarea
@@ -316,7 +460,7 @@ export default function ProjectForm({
               rows={2}
               value={form.shortSummary}
               onChange={(e) => setField('shortSummary', e.target.value)}
-              placeholder="Concise 1–2 sentence overview displayed on carousel cards and previews."
+              placeholder="Concise 1–2 sentence overview displayed on cards and previews."
               maxLength={320}
               required
             />
@@ -331,18 +475,51 @@ export default function ProjectForm({
               rows={4}
               value={form.detailedDescription}
               onChange={(e) => setField('detailedDescription', e.target.value)}
-              placeholder="Describe the verified architecture, problem solved, and implemented functionality."
+              placeholder={
+                isAnalytics
+                  ? 'Summarize the scope, analytical questions answered, and reporting deliverables.'
+                  : 'Describe the verified architecture, problem solved, and implemented functionality.'
+              }
               maxLength={4000}
             />
             <span className="admin-field-hint">{form.detailedDescription.length} / 4000 characters</span>
             {fieldErrors.detailedDescription && <span className="admin-field-error">{fieldErrors.detailedDescription}</span>}
           </div>
+
+          {isAnalytics && (
+            <>
+              <div className="admin-field">
+                <label htmlFor="proj-business-problem">Business Problem</label>
+                <textarea
+                  id="proj-business-problem"
+                  rows={3}
+                  value={form.businessProblem}
+                  onChange={(e) => setField('businessProblem', e.target.value)}
+                  placeholder="What business challenge or decision gap did this analysis address?"
+                  maxLength={2000}
+                />
+                {fieldErrors.businessProblem && <span className="admin-field-error">{fieldErrors.businessProblem}</span>}
+              </div>
+
+              <TagListEditor
+                id="proj-objectives"
+                label="Project Objectives"
+                hint="Add specific analytical objectives one by one."
+                items={form.projectObjectives}
+                onChange={(next) => setField('projectObjectives', next)}
+                placeholder="e.g. Track regional revenue trends and identify underperforming SKUs"
+                mode="list"
+              />
+            </>
+          )}
         </div>
 
+        {/* Section 2: Thumbnail & Screenshots (Unified Supabase Storage) */}
         <div className="admin-form-section">
-          <h3>2. Thumbnail & Screenshots</h3>
+          <h3>2. {isAnalytics ? 'Dashboard Screenshots & Report Pages' : 'Thumbnail & Screenshots'}</h3>
           <p className="admin-field-hint">
             Uploads go directly to Supabase Storage (<code>project-media</code>). Allowed: JPEG, PNG, WebP, AVIF up to 5 MB each.
+            {isAnalytics ? ' Use 16:9 high-resolution Power BI / dashboard screenshots and label each report page below.' : ''}
           </p>
 
           {uploadState.error && (
@@ -360,7 +537,9 @@ export default function ProjectForm({
 
           <div className="admin-media-controls">
             <div className="admin-field">
-              <label htmlFor="proj-thumb-url">Primary Thumbnail URL</label>
+              <label htmlFor="proj-thumb-url">
+                {isAnalytics ? 'Main Dashboard Screenshot / Thumbnail URL' : 'Primary Thumbnail URL'}
+              </label>
               <div className="admin-tag-input-row">
                 <input
                   id="proj-thumb-url"
@@ -390,7 +569,7 @@ export default function ProjectForm({
             </div>
 
             <div className="admin-field">
-              <label>Additional Screenshots</label>
+              <label>{isAnalytics ? 'Additional Report Page Screenshots' : 'Additional Screenshots'}</label>
               <input
                 ref={galleryInputRef}
                 type="file"
@@ -406,7 +585,11 @@ export default function ProjectForm({
                 disabled={uploadState.busy}
               >
                 <i className="bx bx-images" aria-hidden="true" />
-                <span>Upload One or More Screenshots (PNG, JPG, WebP, AVIF · Max 5 MB)</span>
+                <span>
+                  {isAnalytics
+                    ? 'Upload 16:9 Dashboard & Report Page Screenshots (PNG, JPG, WebP, AVIF · Max 5 MB)'
+                    : 'Upload One or More Screenshots (PNG, JPG, WebP, AVIF · Max 5 MB)'}
+                </span>
               </button>
             </div>
           </div>
@@ -420,18 +603,30 @@ export default function ProjectForm({
             </div>
           )}
 
-          {form.screenshots.length > 0 && (
+          {form.screenshotItems.length > 0 && (
             <div className="admin-screenshot-grid">
-              {form.screenshots.map((url, index) => {
-                const isThumb = url === form.thumbnailUrl;
+              {form.screenshotItems.map((item, index) => {
+                const isThumb = item.url === form.thumbnailUrl;
                 return (
-                  <div key={`${url}-${index}`} className={`admin-screenshot-card${isThumb ? ' is-thumbnail' : ''}`}>
-                    <img src={url} alt={`Screenshot ${index + 1}`} loading="lazy" />
+                  <div key={`${item.url}-${index}`} className={`admin-screenshot-card${isThumb ? ' is-thumbnail' : ''}`}>
+                    <img src={item.url} alt={item.caption || `Screenshot ${index + 1}`} loading="lazy" />
+                    {isAnalytics && (
+                      <div className="admin-screenshot-caption-wrap">
+                        <input
+                          type="text"
+                          value={item.caption || ''}
+                          onChange={(e) => updateScreenshotCaption(index, e.target.value)}
+                          placeholder="Report page label (e.g. Executive Overview)"
+                          aria-label={`Screenshot ${index + 1} report page label`}
+                          maxLength={120}
+                        />
+                      </div>
+                    )}
                     <div className="admin-screenshot-actions">
                       <button
                         type="button"
                         className="admin-mini-btn"
-                        onClick={() => setField('thumbnailUrl', url)}
+                        onClick={() => setField('thumbnailUrl', item.url)}
                         disabled={isThumb}
                       >
                         {isThumb ? 'Thumbnail' : 'Set Thumbnail'}
@@ -450,7 +645,7 @@ export default function ProjectForm({
                           type="button"
                           className="admin-icon-btn"
                           onClick={() => moveScreenshot(index, 1)}
-                          disabled={index === form.screenshots.length - 1}
+                          disabled={index === form.screenshotItems.length - 1}
                           aria-label={`Move screenshot ${index + 1} right`}
                         >
                           <i className="bx bx-chevron-right" aria-hidden="true" />
@@ -458,7 +653,7 @@ export default function ProjectForm({
                         <button
                           type="button"
                           className="admin-icon-btn admin-icon-btn--danger"
-                          onClick={() => removeScreenshot(url)}
+                          onClick={() => removeScreenshot(item.url)}
                           aria-label={`Remove screenshot ${index + 1}`}
                         >
                           <i className="bx bx-trash" aria-hidden="true" />
@@ -472,56 +667,172 @@ export default function ProjectForm({
           )}
         </div>
 
-        <div className="admin-form-section">
-          <h3>3. Key Implemented Features</h3>
-          <TagListEditor
-            id="proj-features"
-            label="Key Features"
-            hint="Add each verified implemented feature and press Enter or click Add."
-            items={form.keyFeatures}
-            onChange={(next) => setField('keyFeatures', next)}
-            placeholder="e.g. Interactive radial Skills CPU visualization"
-            mode="list"
-          />
-        </div>
+        {/* Section 3 & 4: Conditional SE vs Data Analytics Sections */}
+        {isAnalytics ? (
+          <>
+            <div className="admin-form-section">
+              <h3>3. Data Analysis Details</h3>
+              <div className="admin-form-grid">
+                <div className="admin-field">
+                  <label htmlFor="proj-dataset-info">Dataset Information</label>
+                  <textarea
+                    id="proj-dataset-info"
+                    rows={3}
+                    value={form.datasetInformation}
+                    onChange={(e) => setField('datasetInformation', e.target.value)}
+                    placeholder="Source, row count, timeframe, granularity, and key tables."
+                    maxLength={2000}
+                  />
+                  {fieldErrors.datasetInformation && (
+                    <span className="admin-field-error">{fieldErrors.datasetInformation}</span>
+                  )}
+                </div>
 
-        <div className="admin-form-section">
-          <h3>4. Technology Stack</h3>
-          <p className="admin-field-hint">Type technologies separated by commas or press Enter after each one.</p>
-          <div className="admin-form-grid">
-            <TagListEditor
-              id="proj-tech-frontend"
-              label="Frontend Technologies"
-              items={form.frontendTech}
-              onChange={(next) => setField('frontendTech', next)}
-              placeholder="React, Vite, Tailwind CSS..."
-            />
-            <TagListEditor
-              id="proj-tech-backend"
-              label="Backend Technologies"
-              items={form.backendTech}
-              onChange={(next) => setField('backendTech', next)}
-              placeholder="Node.js, Express, Java..."
-            />
-            <TagListEditor
-              id="proj-tech-database"
-              label="Database Technologies"
-              items={form.databaseTech}
-              onChange={(next) => setField('databaseTech', next)}
-              placeholder="PostgreSQL, Supabase, MongoDB..."
-            />
-            <TagListEditor
-              id="proj-tech-tools"
-              label="Development Tools & APIs"
-              items={form.toolsApis}
-              onChange={(next) => setField('toolsApis', next)}
-              placeholder="Supabase Auth, FormSubmit API, Git..."
-            />
-          </div>
-        </div>
+                <div className="admin-field">
+                  <label htmlFor="proj-data-cleaning">Data Cleaning &amp; Preparation</label>
+                  <textarea
+                    id="proj-data-cleaning"
+                    rows={3}
+                    value={form.dataCleaning}
+                    onChange={(e) => setField('dataCleaning', e.target.value)}
+                    placeholder="Power Query transformations, SQL joins, deduplication, schema modeling..."
+                    maxLength={2000}
+                  />
+                  {fieldErrors.dataCleaning && <span className="admin-field-error">{fieldErrors.dataCleaning}</span>}
+                </div>
+              </div>
 
+              <div className="admin-field">
+                <label htmlFor="proj-methodology">Analysis Methodology</label>
+                <textarea
+                  id="proj-methodology"
+                  rows={3}
+                  value={form.methodology}
+                  onChange={(e) => setField('methodology', e.target.value)}
+                  placeholder="Star-schema data modeling, DAX measures, cohort/segmentation methods..."
+                  maxLength={2000}
+                />
+                {fieldErrors.methodology && <span className="admin-field-error">{fieldErrors.methodology}</span>}
+              </div>
+            </div>
+
+            <div className="admin-form-section">
+              <h3>4. Key Performance Indicators (KPIs)</h3>
+              <KeyMetricsEditor
+                items={form.keyMetrics}
+                onChange={(next) => setField('keyMetrics', next)}
+              />
+            </div>
+
+            <div className="admin-form-section">
+              <h3>5. Analytical Findings &amp; Business Recommendations</h3>
+              <FindingsEditor
+                items={form.keyFindings}
+                onChange={(next) => setField('keyFindings', next)}
+              />
+
+              <TagListEditor
+                id="proj-recommendations"
+                label="Business Recommendations"
+                hint="Add actionable recommendations derived from your findings (optional)."
+                items={form.recommendations}
+                onChange={(next) => setField('recommendations', next)}
+                placeholder="e.g. Reallocate promotional spend toward high-retention product lines"
+                mode="list"
+              />
+            </div>
+
+            <div className="admin-form-section">
+              <h3>6. Tools &amp; Technologies</h3>
+              <div className="admin-quick-chips" aria-label="Quick analytics tool suggestions">
+                {ANALYTICS_TECH_SUGGESTIONS.map((tech) => {
+                  const active = form.toolsApis.some((item) => item.toLowerCase() === tech.toLowerCase());
+                  return (
+                    <button
+                      key={tech}
+                      type="button"
+                      className={`admin-quick-chip${active ? ' is-added' : ''}`}
+                      onClick={() => addQuickAnalyticsTech(tech)}
+                      disabled={active}
+                    >
+                      + {tech}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="admin-form-grid">
+                <TagListEditor
+                  id="proj-tech-tools"
+                  label="Analytics Tools & Languages"
+                  items={form.toolsApis}
+                  onChange={(next) => setField('toolsApis', next)}
+                  placeholder="Power BI, DAX, Power Query, Excel, Python..."
+                />
+                <TagListEditor
+                  id="proj-tech-database"
+                  label="Databases & Query Engines (Optional)"
+                  items={form.databaseTech}
+                  onChange={(next) => setField('databaseTech', next)}
+                  placeholder="SQL Server, PostgreSQL, MySQL, BigQuery..."
+                />
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="admin-form-section">
+              <h3>3. Key Implemented Features</h3>
+              <TagListEditor
+                id="proj-features"
+                label="Key Features"
+                hint="Add each verified implemented feature and press Enter or click Add."
+                items={form.keyFeatures}
+                onChange={(next) => setField('keyFeatures', next)}
+                placeholder="e.g. Interactive radial Skills CPU visualization"
+                mode="list"
+              />
+            </div>
+
+            <div className="admin-form-section">
+              <h3>4. Technology Stack</h3>
+              <p className="admin-field-hint">Type technologies separated by commas or press Enter after each one.</p>
+              <div className="admin-form-grid">
+                <TagListEditor
+                  id="proj-tech-frontend"
+                  label="Frontend Technologies"
+                  items={form.frontendTech}
+                  onChange={(next) => setField('frontendTech', next)}
+                  placeholder="React, Vite, Tailwind CSS..."
+                />
+                <TagListEditor
+                  id="proj-tech-backend"
+                  label="Backend Technologies"
+                  items={form.backendTech}
+                  onChange={(next) => setField('backendTech', next)}
+                  placeholder="Node.js, Express, Java..."
+                />
+                <TagListEditor
+                  id="proj-tech-database"
+                  label="Database Technologies"
+                  items={form.databaseTech}
+                  onChange={(next) => setField('databaseTech', next)}
+                  placeholder="PostgreSQL, Supabase, MongoDB..."
+                />
+                <TagListEditor
+                  id="proj-tech-tools"
+                  label="Development Tools & APIs"
+                  items={form.toolsApis}
+                  onChange={(next) => setField('toolsApis', next)}
+                  placeholder="Supabase Auth, FormSubmit API, Git..."
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Final Section: Links, Optional Public Embed, & Visibility */}
         <div className="admin-form-section">
-          <h3>5. Links & Visibility</h3>
+          <h3>{isAnalytics ? '7. Links, Optional Public Embed & Visibility' : '5. Links & Visibility'}</h3>
           <div className="admin-form-grid">
             <div className="admin-field">
               <label htmlFor="proj-github">GitHub Repository URL</label>
@@ -535,17 +846,86 @@ export default function ProjectForm({
               {fieldErrors.githubUrl && <span className="admin-field-error">{fieldErrors.githubUrl}</span>}
             </div>
 
-            <div className="admin-field">
-              <label htmlFor="proj-demo">Live Demo URL (Optional)</label>
-              <input
-                id="proj-demo"
-                type="url"
-                value={form.liveDemoUrl}
-                onChange={(e) => setField('liveDemoUrl', e.target.value)}
-                placeholder="Leave blank if no live deployment exists"
-              />
-              {fieldErrors.liveDemoUrl && <span className="admin-field-error">{fieldErrors.liveDemoUrl}</span>}
-            </div>
+            {isAnalytics ? (
+              <div className="admin-field">
+                <label htmlFor="proj-dashboard-url">Power BI / External Dashboard URL</label>
+                <input
+                  id="proj-dashboard-url"
+                  type="url"
+                  value={form.dashboardUrl}
+                  onChange={(e) => setField('dashboardUrl', e.target.value)}
+                  placeholder="https://app.powerbi.com/view?r=..."
+                />
+                {fieldErrors.dashboardUrl && <span className="admin-field-error">{fieldErrors.dashboardUrl}</span>}
+              </div>
+            ) : (
+              <div className="admin-field">
+                <label htmlFor="proj-demo">Live Demo URL (Optional)</label>
+                <input
+                  id="proj-demo"
+                  type="url"
+                  value={form.liveDemoUrl}
+                  onChange={(e) => setField('liveDemoUrl', e.target.value)}
+                  placeholder="Leave blank if no live deployment exists"
+                />
+                {fieldErrors.liveDemoUrl && <span className="admin-field-error">{fieldErrors.liveDemoUrl}</span>}
+              </div>
+            )}
+
+            {isAnalytics && (
+              <>
+                <div className="admin-field">
+                  <label htmlFor="proj-case-study-url">Case Study / Documentation URL (Optional)</label>
+                  <input
+                    id="proj-case-study-url"
+                    type="url"
+                    value={form.caseStudyUrl}
+                    onChange={(e) => setField('caseStudyUrl', e.target.value)}
+                    placeholder="https://..."
+                  />
+                  {fieldErrors.caseStudyUrl && <span className="admin-field-error">{fieldErrors.caseStudyUrl}</span>}
+                </div>
+
+                <div className="admin-field">
+                  <label htmlFor="proj-embed-url">Public Power BI Embed URL (Optional)</label>
+                  <input
+                    id="proj-embed-url"
+                    type="url"
+                    value={form.dashboardEmbedUrl}
+                    onChange={(e) => setField('dashboardEmbedUrl', e.target.value)}
+                    placeholder="https://app.powerbi.com/view?r=..."
+                  />
+                  <span className="admin-field-hint">
+                    Only paste an explicitly public Publish-to-Web HTTPS URL. Never embed private or confidential reports.
+                  </span>
+                  {fieldErrors.dashboardEmbedUrl && (
+                    <span className="admin-field-error">{fieldErrors.dashboardEmbedUrl}</span>
+                  )}
+                </div>
+
+                <div className="admin-field admin-toggle-field admin-embed-guard-box">
+                  <label htmlFor="proj-enable-embed">Interactive Embed Display</label>
+                  <label className="admin-switch">
+                    <input
+                      id="proj-enable-embed"
+                      type="checkbox"
+                      checked={form.enableDashboardEmbed}
+                      onChange={(e) => setField('enableDashboardEmbed', e.target.checked)}
+                    />
+                    <span className="admin-switch-track" aria-hidden="true" />
+                    <span>
+                      {form.enableDashboardEmbed
+                        ? 'Public Interactive Embed Enabled'
+                        : 'Screenshots Only (Default & Recommended)'}
+                    </span>
+                  </label>
+                  <span className="admin-field-hint admin-embed-warning">
+                    <ShieldAlert size={14} aria-hidden="true" />
+                    Keep disabled unless this report contains strictly public, non-sensitive data.
+                  </span>
+                </div>
+              </>
+            )}
 
             <div className="admin-field">
               <label htmlFor="proj-order">Display Order</label>

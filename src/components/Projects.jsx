@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChartNoAxesCombined, Code2 } from 'lucide-react';
 import { initialProjectsData } from '../data/initialProjects';
-import { fetchPublishedProjects } from '../lib/projectsApi';
+import { fetchPublishedProjectCounts, fetchPublishedProjectsByType } from '../lib/projectsApi';
 import {
   filterPublishedProjects,
   getGroupedTechnologies,
   getProjectMediaGallery,
   normalizeProjectRecord,
+  normalizeProjectType,
+  PROJECT_TYPES,
 } from '../lib/projectSchema';
 import {
   clampProjectIndex,
@@ -15,21 +18,53 @@ import {
   stepProjectIndex,
 } from '../lib/projectsShowcase';
 import { isSupabaseConfigured } from '../lib/supabase';
+import ProjectCategoryNav from './projects/ProjectCategoryNav';
+import AnalyticsShowcase from './projects/AnalyticsShowcase';
 
-function normalizeStaticFallback() {
-  return filterPublishedProjects(initialProjectsData.map(normalizeProjectRecord));
+function buildStaticDataset(explicitProjects) {
+  const source = Array.isArray(explicitProjects) ? explicitProjects : initialProjectsData;
+  const normalized = filterPublishedProjects(source.map(normalizeProjectRecord));
+  const software = filterPublishedProjects(normalized, PROJECT_TYPES.SOFTWARE_ENGINEERING);
+  const analytics = filterPublishedProjects(normalized, PROJECT_TYPES.DATA_ANALYTICS);
+  return {
+    byType: {
+      [PROJECT_TYPES.SOFTWARE_ENGINEERING]: software,
+      [PROJECT_TYPES.DATA_ANALYTICS]: analytics,
+    },
+    counts: {
+      [PROJECT_TYPES.SOFTWARE_ENGINEERING]: software.length,
+      [PROJECT_TYPES.DATA_ANALYTICS]: analytics.length,
+      total: normalized.length,
+    },
+  };
 }
 
-export default function Projects({ initialProjects = null }) {
+export default function Projects({
+  initialProjects = null,
+  initialCategory = PROJECT_TYPES.SOFTWARE_ENGINEERING,
+}) {
   const hasExplicitInitial = Array.isArray(initialProjects);
   const supabaseEnabled = !hasExplicitInitial && isSupabaseConfigured();
 
-  const [projects, setProjects] = useState(() => {
-    if (hasExplicitInitial) {
-      return filterPublishedProjects(initialProjects.map(normalizeProjectRecord));
-    }
-    return supabaseEnabled ? [] : normalizeStaticFallback();
-  });
+  const staticBundle = useMemo(
+    () => (supabaseEnabled ? null : buildStaticDataset(initialProjects)),
+    [initialProjects, supabaseEnabled]
+  );
+
+  const [activeCategory, setActiveCategory] = useState(() => normalizeProjectType(initialCategory));
+  const [projectsByType, setProjectsByType] = useState(() => (
+    staticBundle ? staticBundle.byType : {}
+  ));
+  const [counts, setCounts] = useState(() => (
+    staticBundle
+      ? staticBundle.counts
+      : {
+          [PROJECT_TYPES.SOFTWARE_ENGINEERING]: 0,
+          [PROJECT_TYPES.DATA_ANALYTICS]: 0,
+          total: 0,
+        }
+  ));
+  const [countsLoading, setCountsLoading] = useState(() => supabaseEnabled);
   const [loading, setLoading] = useState(() => supabaseEnabled);
   const [error, setError] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -41,48 +76,81 @@ export default function Projects({ initialProjects = null }) {
   const hasInteractedRef = useRef(false);
   const touchStartRef = useRef(null);
   const activeProjectIdRef = useRef('');
+  const activeCategoryRef = useRef(activeCategory);
+  const cacheRef = useRef(staticBundle ? { ...staticBundle.byType } : {});
   const refreshingRef = useRef(false);
 
-  const loadLiveProjects = useCallback(async () => {
+  useEffect(() => {
+    activeCategoryRef.current = activeCategory;
+  }, [activeCategory]);
+
+  const fetchCategoryLive = useCallback(async (categoryType, { showSpinner = true, preserveSelection = false } = {}) => {
     if (!supabaseEnabled) return;
-    setLoading(true);
+    const normalizedType = normalizeProjectType(categoryType);
+    if (showSpinner) setLoading(true);
     setError('');
+
     try {
-      const published = await fetchPublishedProjects();
-      setProjects(published);
-      setActiveIndex((prev) => clampProjectIndex(prev, published.length));
-      setActiveScreenshotIndex(0);
+      const published = await fetchPublishedProjectsByType(normalizedType);
+      cacheRef.current[normalizedType] = published;
+      setProjectsByType((prev) => ({ ...prev, [normalizedType]: published }));
+      setCounts((prev) => ({
+        ...prev,
+        [normalizedType]: published.length,
+        total:
+          (normalizedType === PROJECT_TYPES.SOFTWARE_ENGINEERING
+            ? published.length
+            : (prev[PROJECT_TYPES.SOFTWARE_ENGINEERING] || 0))
+          + (normalizedType === PROJECT_TYPES.DATA_ANALYTICS
+            ? published.length
+            : (prev[PROJECT_TYPES.DATA_ANALYTICS] || 0)),
+      }));
+
+      if (activeCategoryRef.current === normalizedType) {
+        setActiveIndex((prev) => {
+          if (preserveSelection && activeProjectIdRef.current) {
+            const keptIdx = published.findIndex((item) => item.id === activeProjectIdRef.current);
+            if (keptIdx !== -1) return keptIdx;
+          }
+          return clampProjectIndex(prev, published.length);
+        });
+        if (!preserveSelection) {
+          setActiveScreenshotIndex(0);
+        }
+      }
     } catch (err) {
-      setError(err?.message || 'Unable to load projects right now.');
+      if (activeCategoryRef.current === normalizedType) {
+        setError(err?.message || 'Unable to load projects right now.');
+      }
     } finally {
-      setLoading(false);
+      if (showSpinner && activeCategoryRef.current === normalizedType) {
+        setLoading(false);
+      }
     }
   }, [supabaseEnabled]);
 
   useEffect(() => {
     if (!supabaseEnabled) return undefined;
     let active = true;
-
-    const applyPublished = (published, { preserveSelection = false } = {}) => {
-      setProjects(published);
-      setActiveIndex((prev) => {
-        if (preserveSelection && activeProjectIdRef.current) {
-          const keptIdx = published.findIndex((item) => item.id === activeProjectIdRef.current);
-          if (keptIdx !== -1) return keptIdx;
-        }
-        return clampProjectIndex(prev, published.length);
-      });
-      if (!preserveSelection) {
-        setActiveScreenshotIndex(0);
-      }
-      setError('');
-    };
+    const initialType = activeCategoryRef.current;
 
     refreshingRef.current = true;
-    fetchPublishedProjects()
-      .then((published) => {
+    Promise.all([
+      fetchPublishedProjectsByType(initialType),
+      fetchPublishedProjectCounts().catch(() => null),
+    ])
+      .then(([published, liveCounts]) => {
         if (!active) return;
-        applyPublished(published, { preserveSelection: false });
+        cacheRef.current[initialType] = published;
+        setProjectsByType((prev) => ({ ...prev, [initialType]: published }));
+        if (liveCounts) {
+          setCounts(liveCounts);
+        } else {
+          setCounts((prev) => ({ ...prev, [initialType]: published.length }));
+        }
+        setActiveIndex((prev) => clampProjectIndex(prev, published.length));
+        setActiveScreenshotIndex(0);
+        setError('');
       })
       .catch((err) => {
         if (!active) return;
@@ -90,19 +158,36 @@ export default function Projects({ initialProjects = null }) {
       })
       .finally(() => {
         refreshingRef.current = false;
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+          setCountsLoading(false);
+        }
       });
 
     const handleVisibilityChange = () => {
       if (document.visibilityState !== 'visible' || refreshingRef.current) return;
       refreshingRef.current = true;
-      fetchPublishedProjects()
-        .then((published) => {
+      const currentType = activeCategoryRef.current;
+
+      Promise.all([
+        fetchPublishedProjectsByType(currentType),
+        fetchPublishedProjectCounts().catch(() => null),
+      ])
+        .then(([published, liveCounts]) => {
           if (!active) return;
-          applyPublished(published, { preserveSelection: true });
+          cacheRef.current = { [currentType]: published };
+          setProjectsByType({ [currentType]: published });
+          if (liveCounts) setCounts(liveCounts);
+          setActiveIndex((prev) => {
+            if (activeProjectIdRef.current) {
+              const keptIdx = published.findIndex((item) => item.id === activeProjectIdRef.current);
+              if (keptIdx !== -1) return keptIdx;
+            }
+            return clampProjectIndex(prev, published.length);
+          });
         })
         .catch(() => {
-          // Keep currently visible projects if a background sync fails transiently
+          // Keep currently rendered data on transient background failure
         })
         .finally(() => {
           refreshingRef.current = false;
@@ -110,15 +195,40 @@ export default function Projects({ initialProjects = null }) {
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-
     return () => {
       active = false;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [supabaseEnabled]);
 
+  const handleSelectCategory = useCallback((nextCategory) => {
+    const normalized = normalizeProjectType(nextCategory);
+    if (normalized === activeCategory) return;
+
+    hasInteractedRef.current = false;
+    activeCategoryRef.current = normalized;
+    setActiveCategory(normalized);
+    setActiveIndex(0);
+    setActiveScreenshotIndex(0);
+    setError('');
+
+    if (supabaseEnabled) {
+      if (Array.isArray(cacheRef.current[normalized])) {
+        setLoading(false);
+      } else {
+        fetchCategoryLive(normalized, { showSpinner: true, preserveSelection: false });
+      }
+    }
+  }, [activeCategory, fetchCategoryLive, supabaseEnabled]);
+
+  const projects = useMemo(
+    () => projectsByType[activeCategory] || [],
+    [activeCategory, projectsByType]
+  );
+
   const safeActiveIndex = clampProjectIndex(activeIndex, projects.length);
   const activeProject = projects[safeActiveIndex] || null;
+  const isAnalyticsCategory = activeCategory === PROJECT_TYPES.DATA_ANALYTICS;
 
   useEffect(() => {
     activeProjectIdRef.current = activeProject?.id || '';
@@ -230,343 +340,382 @@ export default function Projects({ initialProjects = null }) {
           <h2 className="heading" id="projects-heading">My <span>Projects</span></h2>
         </div>
 
-        {loading && (
-          <div className="projects-inner">
-            <div className="projects-state-panel" role="status" aria-live="polite">
-              <div className="projects-skeleton-grid" aria-hidden="true">
-                <div className="projects-skeleton-media" />
-                <div className="projects-skeleton-body">
-                  <span className="projects-skeleton-line projects-skeleton-line--short" />
-                  <span className="projects-skeleton-line projects-skeleton-line--title" />
-                  <span className="projects-skeleton-line" />
-                  <span className="projects-skeleton-line" />
-                  <span className="projects-skeleton-line projects-skeleton-line--mid" />
-                </div>
-              </div>
-              <p className="projects-state-caption">Loading published projects...</p>
-            </div>
-          </div>
-        )}
+        <div className="projects-workspace">
+          {/* LEFT COLUMN: Two Vertically Stacked Category Navigation Buttons */}
+          <ProjectCategoryNav
+            activeCategory={activeCategory}
+            counts={counts}
+            countsLoading={countsLoading}
+            onSelectCategory={handleSelectCategory}
+          />
 
-        {!loading && error && (
-          <div className="projects-inner">
-            <div className="projects-state-panel projects-state-panel--error" role="alert">
-              <i className="bx bx-error-circle" aria-hidden="true" />
-              <p>{error}</p>
-              <button type="button" className="projects-cta projects-cta--primary" onClick={loadLiveProjects}>
-                <i className="bx bx-refresh" aria-hidden="true" />
-                Retry Loading Projects
-              </button>
-            </div>
-          </div>
-        )}
-
-        {!loading && !error && projects.length === 0 && (
-          <div className="projects-inner">
-            <div className="projects-state-panel">
-              <i className="bx bx-folder-open" aria-hidden="true" />
-              <p>No published projects are available right now. Check back soon.</p>
-            </div>
-          </div>
-        )}
-
-        {!loading && !error && activeProject && (
+          {/* RIGHT COLUMN: Dynamic Project Showcase */}
           <div
-            className="projects-editorial"
-            onKeyDown={handleCarouselKeyDown}
-            onTouchStart={handleTouchStart}
-            onTouchEnd={handleTouchEnd}
+            id="projects-showcase-panel"
+            role="tabpanel"
+            aria-labelledby={`project-category-tab-${activeCategory}`}
+            className="projects-showcase-column"
           >
-            {/* Zone A: Wicked Games-inspired Editorial Two-Column Featured Showcase */}
-            <div className="projects-upper-zone">
-              <article
-                key={activeProject.id}
-                className="projects-featured"
-                aria-live="polite"
-                aria-label={`Featured project: ${activeProject.title}`}
-              >
-                {/* Left Column: Full-height Vertical Neon Accent Panel + Dominant Portrait Frame */}
-                <div className="projects-featured-visual">
-                  <div className="projects-editorial-spine" aria-hidden="true" />
-
-                  <div className="projects-frame-shell">
-                    <div
-                      className="projects-frame-viewport"
-                      data-orientation={activeOrientation}
-                    >
-                      {activeImageUrl ? (
-                        activeOrientation === 'portrait' ? (
-                          <img
-                            ref={featuredImgRef}
-                            src={activeImageUrl}
-                            alt={`${activeProject.title} preview screenshot`}
-                            className="projects-frame-img projects-frame-img--portrait"
-                            decoding="async"
-                            onLoad={(e) => recordImageOrientation(activeImageUrl, e.currentTarget)}
-                          />
-                        ) : (
-                          <div className="projects-poster-stage">
-                            <img
-                              src={activeImageUrl}
-                              alt=""
-                              aria-hidden="true"
-                              className="projects-poster-backdrop"
-                              decoding="async"
-                            />
-                            <div className="projects-poster-header" aria-hidden="true">
-                              <span className="projects-poster-code">
-                                #{formatProjectNumber(safeActiveIndex + 1)}
-                              </span>
-                              <span className="projects-poster-cat">{activeProject.category}</span>
-                            </div>
-                            <div className="projects-poster-media-box">
-                              <img
-                                ref={featuredImgRef}
-                                src={activeImageUrl}
-                                alt={`${activeProject.title} preview screenshot`}
-                                className="projects-frame-img projects-frame-img--landscape"
-                                decoding="async"
-                                onLoad={(e) => recordImageOrientation(activeImageUrl, e.currentTarget)}
-                              />
-                            </div>
-                            <div className="projects-poster-footer" aria-hidden="true">
-                              <span className="projects-poster-title">{activeProject.title}</span>
-                              {activeProject.isFeatured && (
-                                <span className="projects-poster-star">
-                                  <i className="bx bxs-star" /> Featured
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        )
-                      ) : (
-                        <div className="projects-frame-placeholder" aria-hidden="true">
-                          <i className="bx bx-code-alt" />
-                        </div>
-                      )}
-                    </div>
-
-                    {mediaGallery.length > 1 && (
-                      <div className="projects-gallery-strip" role="group" aria-label="Project screenshots">
-                        {mediaGallery.map((url, idx) => (
-                          <button
-                            key={`${url}-${idx}`}
-                            type="button"
-                            className={`projects-gallery-dot${idx === safeScreenshotIndex ? ' is-active' : ''}`}
-                            onClick={() => setActiveScreenshotIndex(idx)}
-                            aria-label={`View screenshot ${idx + 1} of ${mediaGallery.length}`}
-                            aria-pressed={idx === safeScreenshotIndex}
-                          >
-                            <img src={url} alt="" aria-hidden="true" loading="lazy" />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Bold neon-green editorial navigation tab resting on the lower seam */}
-                  <div className="projects-spine-footer">
-                    <button
-                      type="button"
-                      className="projects-spine-arrow"
-                      onClick={goPrevious}
-                      disabled={projects.length <= 1}
-                      aria-label="Previous project"
-                    >
-                      <i className="bx bx-chevron-left" aria-hidden="true" />
-                    </button>
-                    <span className="projects-spine-label">
-                      PROJECT {formatProjectNumber(safeActiveIndex + 1)}
-                    </span>
-                    <button
-                      type="button"
-                      className="projects-spine-arrow"
-                      onClick={goNext}
-                      disabled={projects.length <= 1}
-                      aria-label="Next project"
-                    >
-                      <i className="bx bx-chevron-right" aria-hidden="true" />
-                    </button>
+            {loading && (
+              <div className="projects-state-panel" role="status" aria-live="polite">
+                <div className="projects-skeleton-grid" aria-hidden="true">
+                  <div className="projects-skeleton-media" />
+                  <div className="projects-skeleton-body">
+                    <span className="projects-skeleton-line projects-skeleton-line--short" />
+                    <span className="projects-skeleton-line projects-skeleton-line--title" />
+                    <span className="projects-skeleton-line" />
+                    <span className="projects-skeleton-line" />
+                    <span className="projects-skeleton-line projects-skeleton-line--mid" />
                   </div>
                 </div>
+                <p className="projects-state-caption">Loading published projects...</p>
+              </div>
+            )}
 
-                {/* Right Column: Compact Editorial Project Dossier */}
-                <div className="projects-featured-details">
-                  <div className="projects-meta-bar">
-                    <span className="projects-meta-count">{counterText}</span>
-                    <span className="projects-meta-divider" aria-hidden="true" />
-                    <span className="projects-meta-category">{activeProject.category}</span>
-                    {activeProject.isFeatured && (
-                      <span className="projects-featured-inline-pill">
-                        <i className="bx bxs-star" aria-hidden="true" />
-                        Featured
-                      </span>
-                    )}
-                  </div>
+            {!loading && error && (
+              <div className="projects-state-panel projects-state-panel--error" role="alert">
+                <i className="bx bx-error-circle" aria-hidden="true" />
+                <p>{error}</p>
+                <button
+                  type="button"
+                  className="projects-cta projects-cta--primary"
+                  onClick={() => fetchCategoryLive(activeCategory, { showSpinner: true, preserveSelection: false })}
+                >
+                  <i className="bx bx-refresh" aria-hidden="true" />
+                  Retry Loading Projects
+                </button>
+              </div>
+            )}
 
-                  <h3 className="projects-featured-title">{activeProject.title}</h3>
+            {!loading && !error && projects.length === 0 && (
+              <div className="projects-state-panel projects-empty-category">
+                <span className="projects-empty-icon" aria-hidden="true">
+                  {isAnalyticsCategory
+                    ? <ChartNoAxesCombined size={30} strokeWidth={1.8} />
+                    : <Code2 size={30} strokeWidth={1.8} />}
+                </span>
+                <h3>
+                  {isAnalyticsCategory
+                    ? 'Data Analytics & Business Intelligence'
+                    : 'Software Engineering & Full-Stack Development'}
+                </h3>
+                <p>
+                  {isAnalyticsCategory
+                    ? 'No published Data Analytics projects are available yet. Power BI dashboards, SQL analyses, and Excel BI reports published in the Admin Dashboard will appear here automatically.'
+                    : 'No published projects are available right now. Check back soon.'}
+                </p>
+              </div>
+            )}
 
-                  <p className="projects-featured-description">
-                    {activeProject.detailedDescription || activeProject.shortSummary}
-                  </p>
+            {!loading && !error && activeProject && (
+              <div
+                className="projects-editorial"
+                onKeyDown={handleCarouselKeyDown}
+                onTouchStart={handleTouchStart}
+                onTouchEnd={handleTouchEnd}
+              >
+                {isAnalyticsCategory ? (
+                  <AnalyticsShowcase
+                    key={activeProject.id}
+                    project={activeProject}
+                    counterText={counterText}
+                    totalProjects={projects.length}
+                    onPreviousProject={goPrevious}
+                    onNextProject={goNext}
+                  />
+                ) : (
+                  /* Software Engineering Featured Showcase (Preserved Editorial Composition) */
+                  <div className="projects-upper-zone">
+                    <article
+                      key={activeProject.id}
+                      className="projects-featured"
+                      aria-live="polite"
+                      aria-label={`Featured project: ${activeProject.title}`}
+                    >
+                      <div className="projects-featured-visual">
+                        <div className="projects-editorial-spine" aria-hidden="true" />
 
-                  {activeProject.keyFeatures.length > 0 && (
-                    <div className="projects-detail-block">
-                      <h4 className="projects-detail-label">Key Implemented Features</h4>
-                      <ul className="projects-features-list">
-                        {activeProject.keyFeatures.map((feature, idx) => (
-                          <li key={`${activeProject.id}-feat-${idx}`}>
-                            <span className="projects-feature-bullet" aria-hidden="true" />
-                            <span>{feature}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                        <div className="projects-frame-shell">
+                          <div
+                            className="projects-frame-viewport"
+                            data-orientation={activeOrientation}
+                          >
+                            {activeImageUrl ? (
+                              activeOrientation === 'portrait' ? (
+                                <img
+                                  ref={featuredImgRef}
+                                  src={activeImageUrl}
+                                  alt={`${activeProject.title} preview screenshot`}
+                                  className="projects-frame-img projects-frame-img--portrait"
+                                  decoding="async"
+                                  onLoad={(e) => recordImageOrientation(activeImageUrl, e.currentTarget)}
+                                />
+                              ) : (
+                                <div className="projects-poster-stage">
+                                  <img
+                                    src={activeImageUrl}
+                                    alt=""
+                                    aria-hidden="true"
+                                    className="projects-poster-backdrop"
+                                    decoding="async"
+                                  />
+                                  <div className="projects-poster-header" aria-hidden="true">
+                                    <span className="projects-poster-code">
+                                      #{formatProjectNumber(safeActiveIndex + 1)}
+                                    </span>
+                                    <span className="projects-poster-cat">{activeProject.category}</span>
+                                  </div>
+                                  <div className="projects-poster-media-box">
+                                    <img
+                                      ref={featuredImgRef}
+                                      src={activeImageUrl}
+                                      alt={`${activeProject.title} preview screenshot`}
+                                      className="projects-frame-img projects-frame-img--landscape"
+                                      decoding="async"
+                                      onLoad={(e) => recordImageOrientation(activeImageUrl, e.currentTarget)}
+                                    />
+                                  </div>
+                                  <div className="projects-poster-footer" aria-hidden="true">
+                                    <span className="projects-poster-title">{activeProject.title}</span>
+                                    {activeProject.isFeatured && (
+                                      <span className="projects-poster-star">
+                                        <i className="bx bxs-star" /> Featured
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )
+                            ) : (
+                              <div className="projects-frame-placeholder" aria-hidden="true">
+                                <i className="bx bx-code-alt" />
+                              </div>
+                            )}
+                          </div>
 
-                  {techGroups.length > 0 && (
-                    <div className="projects-detail-block">
-                      <h4 className="projects-detail-label">Verified Tech Stack</h4>
-                      <div className="projects-tech-groups">
-                        {techGroups.map((group) => (
-                          <div key={group.key} className="projects-tech-group">
-                            <span className="projects-tech-group-label">{group.label}</span>
-                            <ul className="projects-tech-badges" aria-label={`${group.label} technologies`}>
-                              {group.items.map((tech) => (
-                                <li key={`${group.key}-${tech}`} className="projects-tech-badge">
-                                  {tech}
+                          {mediaGallery.length > 1 && (
+                            <div className="projects-gallery-strip" role="group" aria-label="Project screenshots">
+                              {mediaGallery.map((url, idx) => (
+                                <button
+                                  key={`${url}-${idx}`}
+                                  type="button"
+                                  className={`projects-gallery-dot${idx === safeScreenshotIndex ? ' is-active' : ''}`}
+                                  onClick={() => setActiveScreenshotIndex(idx)}
+                                  aria-label={`View screenshot ${idx + 1} of ${mediaGallery.length}`}
+                                  aria-pressed={idx === safeScreenshotIndex}
+                                >
+                                  <img src={url} alt="" aria-hidden="true" loading="lazy" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="projects-spine-footer">
+                          <button
+                            type="button"
+                            className="projects-spine-arrow"
+                            onClick={goPrevious}
+                            disabled={projects.length <= 1}
+                            aria-label="Previous project"
+                          >
+                            <i className="bx bx-chevron-left" aria-hidden="true" />
+                          </button>
+                          <span className="projects-spine-label">
+                            PROJECT {formatProjectNumber(safeActiveIndex + 1)}
+                          </span>
+                          <button
+                            type="button"
+                            className="projects-spine-arrow"
+                            onClick={goNext}
+                            disabled={projects.length <= 1}
+                            aria-label="Next project"
+                          >
+                            <i className="bx bx-chevron-right" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="projects-featured-details">
+                        <div className="projects-meta-bar">
+                          <span className="projects-meta-count">{counterText}</span>
+                          <span className="projects-meta-divider" aria-hidden="true" />
+                          <span className="projects-meta-category">{activeProject.category}</span>
+                          {activeProject.isFeatured && (
+                            <span className="projects-featured-inline-pill">
+                              <i className="bx bxs-star" aria-hidden="true" />
+                              Featured
+                            </span>
+                          )}
+                        </div>
+
+                        <h3 className="projects-featured-title">{activeProject.title}</h3>
+
+                        <p className="projects-featured-description">
+                          {activeProject.detailedDescription || activeProject.shortSummary}
+                        </p>
+
+                        {activeProject.keyFeatures.length > 0 && (
+                          <div className="projects-detail-block">
+                            <h4 className="projects-detail-label">Key Implemented Features</h4>
+                            <ul className="projects-features-list">
+                              {activeProject.keyFeatures.map((feature, idx) => (
+                                <li key={`${activeProject.id}-feat-${idx}`}>
+                                  <span className="projects-feature-bullet" aria-hidden="true" />
+                                  <span>{feature}</span>
                                 </li>
                               ))}
                             </ul>
                           </div>
+                        )}
+
+                        {techGroups.length > 0 && (
+                          <div className="projects-detail-block">
+                            <h4 className="projects-detail-label">Verified Tech Stack</h4>
+                            <div className="projects-tech-groups">
+                              {techGroups.map((group) => (
+                                <div key={group.key} className="projects-tech-group">
+                                  <span className="projects-tech-group-label">{group.label}</span>
+                                  <ul className="projects-tech-badges" aria-label={`${group.label} technologies`}>
+                                    {group.items.map((tech) => (
+                                      <li key={`${group.key}-${tech}`} className="projects-tech-badge">
+                                        {tech}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="projects-actions">
+                          {activeProject.liveDemoUrl && (
+                            <a
+                              href={activeProject.liveDemoUrl}
+                              className="projects-cta projects-cta--primary"
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <i className="bx bx-link-external" aria-hidden="true" />
+                              Live Demo
+                            </a>
+                          )}
+                          {activeProject.githubUrl && (
+                            <a
+                              href={activeProject.githubUrl}
+                              className={`projects-cta ${activeProject.liveDemoUrl ? 'projects-cta--secondary' : 'projects-cta--primary'}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <i className="bx bxl-github" aria-hidden="true" />
+                              GitHub Repository
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  </div>
+                )}
+
+                {/* Simplified Horizontal Project Carousel (Shared by Software Engineering & Data Analytics) */}
+                <div className="projects-carousel-band" role="region" aria-label="Project showcase carousel">
+                  <span className="projects-carousel-watermark" aria-hidden="true">
+                    {isAnalyticsCategory ? 'DATA ANALYTICS' : 'SELECTED WORKS'}
+                  </span>
+
+                  <div className="projects-carousel-inner">
+                    <div className="projects-carousel-shell">
+                      <button
+                        type="button"
+                        className="projects-carousel-nav projects-carousel-nav--prev"
+                        onClick={goPrevious}
+                        disabled={projects.length <= 1}
+                        aria-label="Show previous project"
+                      >
+                        <i className="bx bx-chevron-left" aria-hidden="true" />
+                      </button>
+
+                      <div
+                        className="projects-carousel-track"
+                        data-count={projects.length}
+                        role="listbox"
+                        aria-label="Select a project"
+                      >
+                        {projects.map((project, index) => {
+                          const isActive = index === safeActiveIndex;
+                          return (
+                            <button
+                              key={project.id}
+                              ref={(el) => {
+                                thumbRefs.current[index] = el;
+                              }}
+                              type="button"
+                              role="option"
+                              aria-selected={isActive}
+                              className={`projects-thumb-card${isActive ? ' is-active' : ''}`}
+                              onClick={() => selectProject(index)}
+                            >
+                              <div className="projects-thumb-media">
+                                {project.thumbnailUrl ? (
+                                  <img
+                                    src={project.thumbnailUrl}
+                                    alt={`${project.title} thumbnail`}
+                                    loading="lazy"
+                                    decoding="async"
+                                  />
+                                ) : (
+                                  <div className="projects-thumb-empty" aria-hidden="true">
+                                    {isAnalyticsCategory
+                                      ? <ChartNoAxesCombined size={22} />
+                                      : <i className="bx bx-code-alt" />}
+                                  </div>
+                                )}
+                                <span className="projects-thumb-scrim" aria-hidden="true" />
+                                <span className="projects-thumb-index">{formatProjectNumber(index + 1)}</span>
+                              </div>
+                              <div className="projects-thumb-body">
+                                <span className="projects-thumb-title">{project.title}</span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        className="projects-carousel-nav projects-carousel-nav--next"
+                        onClick={goNext}
+                        disabled={projects.length <= 1}
+                        aria-label="Show next project"
+                      >
+                        <i className="bx bx-chevron-right" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="projects-carousel-footer">
+                      <div className="projects-pagination-dots" role="tablist" aria-label="Project pagination">
+                        {projects.map((project, index) => (
+                          <button
+                            key={`dot-${project.id}`}
+                            type="button"
+                            role="tab"
+                            aria-selected={index === safeActiveIndex}
+                            aria-label={`Jump to project ${index + 1}: ${project.title}`}
+                            className={`projects-pagination-dot${index === safeActiveIndex ? ' is-active' : ''}`}
+                            onClick={() => selectProject(index)}
+                          />
                         ))}
                       </div>
+                      <span className="projects-carousel-counter" aria-live="polite">
+                        {counterText}
+                      </span>
                     </div>
-                  )}
-
-                  <div className="projects-actions">
-                    {activeProject.liveDemoUrl && (
-                      <a
-                        href={activeProject.liveDemoUrl}
-                        className="projects-cta projects-cta--primary"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <i className="bx bx-link-external" aria-hidden="true" />
-                        Live Demo
-                      </a>
-                    )}
-                    {activeProject.githubUrl && (
-                      <a
-                        href={activeProject.githubUrl}
-                        className={`projects-cta ${activeProject.liveDemoUrl ? 'projects-cta--secondary' : 'projects-cta--primary'}`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <i className="bx bxl-github" aria-hidden="true" />
-                        GitHub Repository
-                      </a>
-                    )}
                   </div>
-                </div>
-              </article>
-            </div>
-
-            {/* Zone B: Full-Width Editorial Horizontal Thumbnail Carousel */}
-            <div className="projects-carousel-band" role="region" aria-label="Project showcase carousel">
-              <span className="projects-carousel-watermark" aria-hidden="true">
-                SELECTED WORKS
-              </span>
-
-              <div className="projects-carousel-inner">
-                <div className="projects-carousel-shell">
-                  <button
-                    type="button"
-                    className="projects-carousel-nav projects-carousel-nav--prev"
-                    onClick={goPrevious}
-                    disabled={projects.length <= 1}
-                    aria-label="Show previous project"
-                  >
-                    <i className="bx bx-chevron-left" aria-hidden="true" />
-                  </button>
-
-                  <div
-                    className="projects-carousel-track"
-                    data-count={projects.length}
-                    role="listbox"
-                    aria-label="Select a project"
-                  >
-                    {projects.map((project, index) => {
-                      const isActive = index === safeActiveIndex;
-                      return (
-                        <button
-                          key={project.id}
-                          ref={(el) => {
-                            thumbRefs.current[index] = el;
-                          }}
-                          type="button"
-                          role="option"
-                          aria-selected={isActive}
-                          className={`projects-thumb-card${isActive ? ' is-active' : ''}`}
-                          onClick={() => selectProject(index)}
-                        >
-                          <div className="projects-thumb-media">
-                            {project.thumbnailUrl ? (
-                              <img
-                                src={project.thumbnailUrl}
-                                alt={`${project.title} thumbnail`}
-                                loading="lazy"
-                                decoding="async"
-                              />
-                            ) : (
-                              <div className="projects-thumb-empty" aria-hidden="true">
-                                <i className="bx bx-code-alt" />
-                              </div>
-                            )}
-                            <span className="projects-thumb-scrim" aria-hidden="true" />
-                            <span className="projects-thumb-index">{formatProjectNumber(index + 1)}</span>
-                          </div>
-                          <div className="projects-thumb-body">
-                            <span className="projects-thumb-title">{project.title}</span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    className="projects-carousel-nav projects-carousel-nav--next"
-                    onClick={goNext}
-                    disabled={projects.length <= 1}
-                    aria-label="Show next project"
-                  >
-                    <i className="bx bx-chevron-right" aria-hidden="true" />
-                  </button>
-                </div>
-
-                <div className="projects-carousel-footer">
-                  <div className="projects-pagination-dots" role="tablist" aria-label="Project pagination">
-                    {projects.map((project, index) => (
-                      <button
-                        key={`dot-${project.id}`}
-                        type="button"
-                        role="tab"
-                        aria-selected={index === safeActiveIndex}
-                        aria-label={`Jump to project ${index + 1}: ${project.title}`}
-                        className={`projects-pagination-dot${index === safeActiveIndex ? ' is-active' : ''}`}
-                        onClick={() => selectProject(index)}
-                      />
-                    ))}
-                  </div>
-                  <span className="projects-carousel-counter" aria-live="polite">
-                    {counterText}
-                  </span>
                 </div>
               </div>
-            </div>
+            )}
           </div>
-        )}
+        </div>
       </div>
     </section>
   );

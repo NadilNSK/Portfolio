@@ -59,7 +59,9 @@ grant execute on function private.is_admin() to anon, authenticated;
 create table if not exists public.projects (
   id uuid primary key default gen_random_uuid(),
   slug text not null unique,
+  project_type text not null default 'software_engineering' check (project_type in ('software_engineering', 'data_analytics')),
   title text not null check (char_length(btrim(title)) between 1 and 140),
+  subtitle text not null default '' check (char_length(subtitle) <= 180),
   category text not null check (char_length(btrim(category)) between 1 and 80),
   short_summary text not null default '' check (char_length(short_summary) <= 320),
   detailed_description text not null default '' check (char_length(detailed_description) <= 4000),
@@ -72,6 +74,18 @@ create table if not exists public.projects (
   tools_apis text[] not null default '{}',
   github_url text not null default '',
   live_demo_url text not null default '',
+  business_problem text not null default '' check (char_length(business_problem) <= 2000),
+  project_objectives text[] not null default '{}',
+  dataset_information text not null default '' check (char_length(dataset_information) <= 2000),
+  data_cleaning text not null default '' check (char_length(data_cleaning) <= 2000),
+  methodology text not null default '' check (char_length(methodology) <= 2000),
+  key_metrics jsonb not null default '[]'::jsonb check (jsonb_typeof(key_metrics) = 'array'),
+  key_findings jsonb not null default '[]'::jsonb check (jsonb_typeof(key_findings) = 'array'),
+  recommendations text[] not null default '{}',
+  dashboard_url text not null default '',
+  dashboard_embed_url text not null default '',
+  enable_dashboard_embed boolean not null default false,
+  case_study_url text not null default '',
   is_featured boolean not null default false,
   status text not null default 'draft' check (status in ('draft', 'published')),
   display_order integer not null default 0,
@@ -81,6 +95,9 @@ create table if not exists public.projects (
 
 create index if not exists idx_projects_public_order
   on public.projects (status, display_order asc, created_at asc);
+
+create index if not exists idx_projects_type_status_order
+  on public.projects (project_type, status, display_order asc, created_at asc);
 
 create index if not exists idx_projects_featured_order
   on public.projects (is_featured, display_order asc);

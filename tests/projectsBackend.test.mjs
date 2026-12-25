@@ -7,10 +7,14 @@ import {
   filterPublishedProjects,
   getAllProjectTechnologies,
   getGroupedTechnologies,
+  getProjectMediaEntries,
   getProjectMediaGallery,
+  isAllowedPublicEmbedUrl,
   MAX_IMAGE_SIZE_BYTES,
+  normalizeEmbedUrl,
   normalizeProjectRecord,
   normalizeSafeUrl,
+  PROJECT_TYPES,
   slugifyTitle,
   toProjectPayload,
   validateImageFile,
@@ -19,7 +23,9 @@ import {
   createProject,
   deleteProject,
   extractStoragePathFromPublicUrl,
+  fetchPublishedProjectCounts,
   fetchPublishedProjects,
+  fetchPublishedProjectsByType,
   patchProject,
   swapProjectDisplayOrder,
   updateProject,
@@ -250,7 +256,114 @@ test('fetchPublishedProjects filters out drafts and preserves display order', as
   assert.equal(published.some((p) => p.status === 'draft'), false);
 
   const stats = computeDashboardStats(client.state.rows.map(normalizeProjectRecord));
-  assert.deepEqual(stats, { total: 3, published: 2, drafts: 1, featured: 0 });
+  assert.deepEqual(stats, {
+    total: 3,
+    published: 2,
+    drafts: 1,
+    featured: 0,
+    softwareEngineering: 3,
+    dataAnalytics: 0,
+  });
+});
+
+test('Data Analytics schema validation, embed guard, and category filtering work via unified backend', async () => {
+  // Public embed URL security validation
+  assert.equal(normalizeEmbedUrl('https://app.powerbi.com/view?r=abc123').valid, true);
+  assert.equal(isAllowedPublicEmbedUrl('https://app.powerbi.com/view?r=abc123'), true);
+  assert.equal(normalizeEmbedUrl('http://app.powerbi.com/view?r=abc123').valid, false);
+  assert.equal(normalizeEmbedUrl('https://evil.example/embed').valid, false);
+  assert.equal(normalizeEmbedUrl('javascript:alert(1)').valid, false);
+
+  // Enabling embed without URL must fail validation
+  const invalidEmbed = toProjectPayload({
+    projectType: PROJECT_TYPES.DATA_ANALYTICS,
+    title: 'Sales BI Dashboard',
+    category: 'Power BI Dashboard',
+    shortSummary: 'Executive sales analysis.',
+    enableDashboardEmbed: true,
+    dashboardEmbedUrl: '',
+  });
+  assert.equal(invalidEmbed.valid, false);
+  assert.ok(invalidEmbed.errors.dashboardEmbedUrl);
+
+  // Valid Data Analytics project payload with KPIs, findings, captioned screenshots
+  const validAnalytics = toProjectPayload({
+    projectType: PROJECT_TYPES.DATA_ANALYTICS,
+    title: 'Retail Revenue Analytics',
+    subtitle: 'Power BI Executive Dashboard',
+    category: 'Power BI Dashboard',
+    shortSummary: 'Multi-region sales and profit margin analysis in Power BI.',
+    detailedDescription: 'End-to-end star-schema Power BI model tracking regional margins.',
+    thumbnailUrl: 'https://example.supabase.co/storage/v1/object/public/project-media/analytics-thumbnails/exec.png',
+    screenshotItems: [
+      { url: 'https://example.supabase.co/storage/v1/object/public/project-media/analytics-thumbnails/exec.png', caption: 'Executive Overview' },
+      { url: 'https://example.supabase.co/storage/v1/object/public/project-media/analytics-dashboards/sales.png', caption: 'Sales Performance' },
+    ],
+    businessProblem: 'Regional managers lacked visibility into SKU-level margin erosion.',
+    projectObjectives: ['Identify top revenue segments', 'Quantify discount impact on margin'],
+    datasetInformation: '450k retail transactions across 4 regions (2022-2025).',
+    dataCleaning: 'Normalized dates, removed duplicate order lines in Power Query.',
+    methodology: 'Star schema with DAX time-intelligence measures.',
+    keyMetrics: [
+      { name: 'Gross Margin', value: '34.2%', description: 'Up 2.1% YoY' },
+      { name: 'Orders Analyzed', value: '450K', description: '' },
+    ],
+    keyFindings: [
+      { title: 'Discount Erosion', description: 'Discounts above 20% drove negative contribution margin.' },
+    ],
+    recommendations: ['Cap ad-hoc category discounts at 15%'],
+    toolsApis: ['Power BI', 'DAX', 'Power Query', 'SQL'],
+    databaseTech: ['PostgreSQL'],
+    githubUrl: 'https://github.com/NadilNSK/retail-bi',
+    dashboardUrl: 'https://app.powerbi.com/view?r=public-demo',
+    dashboardEmbedUrl: 'https://app.powerbi.com/view?r=public-demo',
+    enableDashboardEmbed: false,
+    caseStudyUrl: 'https://nadil.tech/case-study',
+    status: 'published',
+    displayOrder: 1,
+  });
+
+  assert.equal(validAnalytics.valid, true);
+  assert.equal(validAnalytics.payload.project_type, 'data_analytics');
+  assert.equal(validAnalytics.payload.enable_dashboard_embed, false);
+  assert.equal(validAnalytics.payload.key_metrics.length, 2);
+  assert.equal(validAnalytics.payload.key_findings.length, 1);
+  assert.deepEqual(validAnalytics.payload.screenshots[0], {
+    url: 'https://example.supabase.co/storage/v1/object/public/project-media/analytics-thumbnails/exec.png',
+    caption: 'Executive Overview',
+  });
+
+  // Unified client handles both categories, counts, and draft hiding
+  const client = createMockSupabase({
+    rows: [
+      { id: 'se-1', slug: 'se-app', project_type: 'software_engineering', title: 'SE App', category: 'Web', short_summary: 'SE', status: 'published', display_order: 1 },
+      { id: 'da-1', slug: 'da-pub', project_type: 'data_analytics', ...validAnalytics.payload },
+      { id: 'da-2', slug: 'da-draft', project_type: 'data_analytics', title: 'Draft BI', category: 'Power BI Dashboard', short_summary: 'Hidden', status: 'draft', display_order: 2 },
+    ],
+  });
+
+  const seOnly = await fetchPublishedProjectsByType(PROJECT_TYPES.SOFTWARE_ENGINEERING, client);
+  const daOnly = await fetchPublishedProjectsByType(PROJECT_TYPES.DATA_ANALYTICS, client);
+  const counts = await fetchPublishedProjectCounts(client);
+
+  assert.deepEqual(seOnly.map((p) => p.slug), ['se-app']);
+  assert.deepEqual(daOnly.map((p) => p.slug), ['retail-revenue-analytics']);
+  assert.equal(daOnly[0].enableDashboardEmbed, false);
+  assert.equal(getProjectMediaEntries(daOnly[0]).length, 2);
+  assert.equal(getProjectMediaEntries(daOnly[0])[1].caption, 'Sales Performance');
+  assert.deepEqual(counts, { software_engineering: 1, data_analytics: 1, total: 2 });
+
+  // Non-destructive migration check
+  const migSql = await fs.readFile(
+    path.resolve('supabase/migrations/20261225150500_add_data_analytics_projects.sql'),
+    'utf8'
+  );
+  assert.match(migSql, /add column if not exists project_type/i);
+  assert.match(migSql, /default 'software_engineering'/i);
+  assert.match(migSql, /add column if not exists key_metrics/i);
+  assert.match(migSql, /add column if not exists key_findings/i);
+  assert.match(migSql, /idx_projects_type_status_order/i);
+  assert.doesNotMatch(migSql, /\bdrop\s+table\b|\btruncate\b/i);
 });
 
 test('CRUD, reorder, and image upload operations work through projectsApi', async () => {

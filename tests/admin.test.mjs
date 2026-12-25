@@ -77,6 +77,8 @@ test('ProjectForm renders all required project management fields and Draft/Publi
     );
 
     for (const id of [
+      'proj-type-software',
+      'proj-type-analytics',
       'proj-title',
       'proj-category-select',
       'proj-summary',
@@ -92,11 +94,88 @@ test('ProjectForm renders all required project management fields and Draft/Publi
       'proj-order',
       'proj-featured',
     ]) {
-      assert.ok(html.includes(`id="${id}"`), `ProjectForm includes field #${id}`);
+      assert.ok(html.includes(`id="${id}"`), `Software Engineering ProjectForm includes field #${id}`);
     }
     assert.match(html, /Save as Draft/);
     assert.match(html, /Publish Project/);
     assert.match(html, /Upload Thumbnail/);
+
+    // Data Analytics mode renders dedicated analytics form fields
+    const analyticsHtml = renderToStaticMarkup(
+      React.createElement(ProjectForm, {
+        defaultProjectType: 'data_analytics',
+        nextDisplayOrder: 1,
+        onSave: () => {},
+        onCancel: () => {},
+      })
+    );
+    for (const id of [
+      'proj-subtitle',
+      'proj-business-problem',
+      'proj-objectives',
+      'proj-dataset-info',
+      'proj-data-cleaning',
+      'proj-methodology',
+      'kpi-name-input',
+      'kpi-value-input',
+      'finding-title-input',
+      'proj-recommendations',
+      'proj-dashboard-url',
+      'proj-embed-url',
+      'proj-enable-embed',
+      'proj-case-study-url',
+    ]) {
+      assert.ok(analyticsHtml.includes(`id="${id}"`), `Data Analytics ProjectForm includes field #${id}`);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test('ProjectPreviewModal renders both Software Engineering and Data Analytics previews cleanly', async () => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
+  try {
+    const { default: ProjectPreviewModal } = await server.ssrLoadModule('/src/components/admin/ProjectPreviewModal.jsx');
+    const { normalizeProjectRecord } = await server.ssrLoadModule('/src/lib/projectSchema.js');
+
+    const analyticsRecord = normalizeProjectRecord({
+      id: 'preview-da-1',
+      projectType: 'data_analytics',
+      title: 'Executive Revenue BI Report',
+      subtitle: 'Multi-Page Power BI Dashboard',
+      category: 'Power BI Dashboard',
+      shortSummary: 'Analyzes quarterly sales trends.',
+      detailedDescription: 'Comprehensive sales analytics model built with Power BI and SQL.',
+      thumbnailUrl: 'https://example.supabase.co/storage/v1/object/public/project-media/analytics-thumbnails/rev.png',
+      screenshotItems: [
+        { url: 'https://example.supabase.co/storage/v1/object/public/project-media/analytics-thumbnails/rev.png', caption: 'Executive Overview' },
+      ],
+      businessProblem: 'Fragmented revenue visibility across regions.',
+      projectObjectives: ['Unify KPI reporting'],
+      datasetInformation: '50k sales rows.',
+      dataCleaning: 'Power Query deduplication.',
+      methodology: 'Star schema with DAX.',
+      keyMetrics: [{ name: 'Gross Margin', value: '34.2%', description: 'FY2025' }],
+      keyFindings: [{ title: 'Q4 Surge', description: 'Up 18% YoY.' }],
+      recommendations: ['Expand top-margin SKUs'],
+      toolsApis: ['Power BI', 'DAX', 'SQL'],
+      githubUrl: 'https://github.com/NadilNSK/revenue-bi',
+      dashboardUrl: 'https://app.powerbi.com/view?r=demo',
+      caseStudyUrl: 'https://nadil.tech/case-study',
+      status: 'draft',
+    });
+
+    const html = renderToStaticMarkup(
+      React.createElement(ProjectPreviewModal, { project: analyticsRecord, onClose: () => {} })
+    );
+    assert.match(html, /role="dialog"/);
+    assert.match(html, /Data Analytics/);
+    assert.match(html, /Executive Revenue BI Report/);
+    assert.match(html, /34\.2%/);
+    assert.match(html, /Q4 Surge/);
+    assert.match(html, /View Dashboard/);
+    assert.match(html, /GitHub Repository/);
+    assert.match(html, /Case Study/);
   } finally {
     await server.close();
   }

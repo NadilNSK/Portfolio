@@ -6,6 +6,7 @@ export const initialProjectsData = [
   {
     id: 'developer-portfolio-website',
     slug: 'developer-portfolio-website',
+    projectType: 'software_engineering',
     title: 'Developer Portfolio Website',
     category: 'Web Portfolio',
     shortSummary:
@@ -34,6 +35,7 @@ export const initialProjectsData = [
   {
     id: 'web-mcu4u',
     slug: 'web-mcu4u',
+    projectType: 'software_engineering',
     title: 'WEB MCU4U',
     category: 'Frontend Web Application',
     shortSummary:
@@ -61,6 +63,7 @@ export const initialProjectsData = [
   {
     id: 'my-home-design',
     slug: 'my-home-design',
+    projectType: 'software_engineering',
     title: 'My Home Design',
     category: 'Architecture & Web Design',
     shortSummary:
@@ -83,6 +86,7 @@ export const initialProjectsData = [
   {
     id: 'traffix',
     slug: 'traffix',
+    projectType: 'software_engineering',
     title: 'TraffiX',
     category: 'Smart Systems & AI Prototype',
     shortSummary:
@@ -109,6 +113,7 @@ export const initialProjectsData = [
   {
     id: 'viduneth',
     slug: 'viduneth',
+    projectType: 'software_engineering',
     title: 'Viduneth',
     category: 'EdTech Platform',
     shortSummary:

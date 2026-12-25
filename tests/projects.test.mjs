@@ -46,6 +46,13 @@ test('Projects renders editorial featured showcase and horizontal carousel while
     assert.match(html, /<section class="projects" id="projects"/);
     assert.match(html, /My <span>Projects<\/span>/);
 
+    // Vertical left category navigation (2 separate vertical buttons)
+    assert.match(html, /aria-orientation="vertical"/);
+    assert.match(html, /Software Engineering/);
+    assert.match(html, /Full-Stack \| Web \| Applications/);
+    assert.match(html, /Data Analytics/);
+    assert.match(html, /Power BI \| SQL \| Excel/);
+
     // Editorial featured layout (Zone A)
     assert.match(html, /class="projects-upper-zone"/);
     assert.match(html, /class="projects-featured"/);
@@ -170,6 +177,67 @@ test('Projects hides drafts, respects displayOrder, omits absent live demos, and
     );
     assert.match(emptyHtml, /No published projects are available right now/);
     assert.doesNotMatch(emptyHtml, /Secret Unpublished Project/);
+
+    // Data Analytics category showcase renders 16:9 Power BI preview, KPIs, findings, and respects embed opt-in
+    const analyticsProject = {
+      id: 'da-powerbi-1',
+      slug: 'sales-powerbi-dashboard',
+      projectType: 'data_analytics',
+      title: 'Sales Performance BI Dashboard',
+      subtitle: 'Regional Revenue & Margin Intelligence',
+      category: 'Power BI Dashboard',
+      shortSummary: 'Executive Power BI report analyzing regional performance.',
+      detailedDescription: 'Multi-page Power BI model covering revenue, margins, and regional performance.',
+      thumbnailUrl: 'https://example.supabase.co/storage/v1/object/public/project-media/analytics-thumbnails/exec.png',
+      screenshotItems: [
+        { url: 'https://example.supabase.co/storage/v1/object/public/project-media/analytics-thumbnails/exec.png', caption: 'Executive Overview' },
+        { url: 'https://example.supabase.co/storage/v1/object/public/project-media/analytics-dashboards/regional.png', caption: 'Regional Analysis' },
+      ],
+      businessProblem: 'Sales leadership lacked consolidated regional margin tracking.',
+      projectObjectives: ['Monitor revenue vs target', 'Spot margin leakage by product line'],
+      datasetInformation: '120k invoice records from ERP export.',
+      dataCleaning: 'Standardized region codes and currency formatting in Power Query.',
+      methodology: 'Star schema with DAX YoY and rolling 12-month measures.',
+      keyMetrics: [{ name: 'Net Margin', value: '29.4%', description: 'FY2025 average' }],
+      keyFindings: [{ title: 'Western Region Growth', description: 'Contributed 42% of incremental revenue.' }],
+      recommendations: ['Prioritize inventory allocation for top-performing SKUs'],
+      toolsApis: ['Power BI', 'DAX', 'SQL'],
+      githubUrl: 'https://github.com/NadilNSK/sales-bi',
+      dashboardUrl: 'https://app.powerbi.com/view?r=demo',
+      dashboardEmbedUrl: 'https://app.powerbi.com/view?r=demo',
+      enableDashboardEmbed: false,
+      caseStudyUrl: 'https://nadil.tech/sales-bi-study',
+      status: 'published',
+      displayOrder: 1,
+    };
+
+    const analyticsHtml = renderToStaticMarkup(
+      React.createElement(Projects, {
+        initialProjects: [...mixed, analyticsProject],
+        initialCategory: 'data_analytics',
+      })
+    );
+    assert.match(analyticsHtml, /class="analytics-showcase"/);
+    assert.match(analyticsHtml, /class="analytics-viewport-16x9"/);
+    assert.match(analyticsHtml, /Sales Performance BI Dashboard/);
+    assert.match(analyticsHtml, /Executive Overview/);
+    assert.match(analyticsHtml, /Regional Analysis/);
+    assert.match(analyticsHtml, /29\.4%/);
+    assert.match(analyticsHtml, /Western Region Growth/);
+    assert.match(analyticsHtml, /View Dashboard/);
+    assert.match(analyticsHtml, /View GitHub Repository/);
+    assert.match(analyticsHtml, /View Case Study/);
+    // Embed disabled by default -> no iframe rendered
+    assert.doesNotMatch(analyticsHtml, /<iframe\b/);
+
+    // Empty Data Analytics category shows honest empty state (no fabricated projects)
+    const emptyAnalyticsHtml = renderToStaticMarkup(
+      React.createElement(Projects, {
+        initialProjects: mixed,
+        initialCategory: 'data_analytics',
+      })
+    );
+    assert.match(emptyAnalyticsHtml, /No published Data Analytics projects are available yet/);
   } finally {
     await server.close();
   }

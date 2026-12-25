@@ -2,6 +2,8 @@ import { getSupabaseClient, STORAGE_BUCKET } from './supabase.js';
 import {
   filterPublishedProjects,
   normalizeProjectRecord,
+  normalizeProjectType,
+  PROJECT_TYPES,
   sortProjects,
   toProjectPayload,
   validateImageFile,
@@ -30,12 +32,30 @@ function formatSupabaseError(error, fallbackMessage) {
   return message || fallbackMessage;
 }
 
-export async function fetchPublishedProjects(client) {
+export async function fetchPublishedProjects(clientOrOptions, maybeClient) {
+  let projectType = null;
+  let client = clientOrOptions;
+
+  if (
+    clientOrOptions
+    && typeof clientOrOptions === 'object'
+    && typeof clientOrOptions.from !== 'function'
+  ) {
+    projectType = clientOrOptions.projectType ? normalizeProjectType(clientOrOptions.projectType) : null;
+    client = clientOrOptions.client || maybeClient;
+  }
+
   const supabase = resolveClient(client);
-  const { data, error } = await supabase
+  let query = supabase
     .from('projects')
     .select('*')
-    .eq('status', 'published')
+    .eq('status', 'published');
+
+  if (projectType) {
+    query = query.eq('project_type', projectType);
+  }
+
+  const { data, error } = await query
     .order('display_order', { ascending: true })
     .order('created_at', { ascending: true });
 
@@ -44,7 +64,37 @@ export async function fetchPublishedProjects(client) {
   }
 
   const normalized = (data || []).map(normalizeProjectRecord).filter(Boolean);
-  return filterPublishedProjects(normalized);
+  return filterPublishedProjects(normalized, projectType);
+}
+
+export async function fetchPublishedProjectsByType(projectType, client) {
+  return fetchPublishedProjects({ projectType: normalizeProjectType(projectType) }, client);
+}
+
+export async function fetchPublishedProjectCounts(client) {
+  const supabase = resolveClient(client);
+  const { data, error } = await supabase
+    .from('projects')
+    .select('project_type')
+    .eq('status', 'published');
+
+  if (error) {
+    throw new Error(formatSupabaseError(error, 'Unable to load project category counts.'));
+  }
+
+  const counts = {
+    [PROJECT_TYPES.SOFTWARE_ENGINEERING]: 0,
+    [PROJECT_TYPES.DATA_ANALYTICS]: 0,
+    total: 0,
+  };
+
+  for (const row of data || []) {
+    const type = normalizeProjectType(row?.project_type);
+    counts[type] += 1;
+    counts.total += 1;
+  }
+
+  return counts;
 }
 
 export async function fetchAllProjectsAdmin(client) {
@@ -131,7 +181,7 @@ export async function patchProject(projectId, patch, client) {
     throw new Error('Project ID is required.');
   }
 
-  const allowedKeys = new Set(['status', 'is_featured', 'display_order']);
+  const allowedKeys = new Set(['status', 'is_featured', 'display_order', 'project_type']);
   const sanitized = {};
   for (const [key, value] of Object.entries(patch || {})) {
     if (!allowedKeys.has(key)) continue;
@@ -141,6 +191,8 @@ export async function patchProject(projectId, patch, client) {
       sanitized.is_featured = Boolean(value);
     } else if (key === 'display_order') {
       sanitized.display_order = Math.max(0, Math.trunc(Number(value) || 0));
+    } else if (key === 'project_type') {
+      sanitized.project_type = normalizeProjectType(value);
     }
   }
 
