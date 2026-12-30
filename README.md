@@ -1,5 +1,26 @@
 # Nadil Nandinu's portfolio
 
+## AI-Powered Portfolio Project Generator
+
+The Admin Dashboard (`/admin` → **Add Project**) includes an **AI PROJECT GENERATOR** powered by the GitHub REST API and Google Gemini (`@google/genai`) via the server-side Vercel Function `api/generate-project.js` (`/api/generate-project`).
+
+### Configure Gemini & GitHub on Vercel (and locally)
+
+Add the following **server-side** environment variables in **Vercel → Project Settings → Environment Variables** (or in `.env.local` for local development with `npm run dev` / `vercel dev`). **Never** prefix secret keys with `VITE_`:
+
+- `GEMINI_API_KEY` *(required)* — Your Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+- `GEMINI_FLASH_MODEL` *(optional)* — Fast default multimodal model (defaults to `gemini-helium`).
+- `GEMINI_PRO_MODEL` *(optional)* — Higher-reasoning model used in **Deep Reasoning** mode (defaults to `gemini-4-neon`).
+- `GITHUB_TOKEN` *(optional, recommended)* — Read-only GitHub Personal Access Token to raise the GitHub API rate limit from 60 requests/hour to 5,000 requests/hour.
+- `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` *(already required)* — Used server-side to verify the administrator's Supabase JWT and `public.admin_users` membership as well as restrict screenshot fetches to the `project-media` Supabase Storage bucket.
+
+### How it works
+
+1. Paste any public GitHub repository URL (including subdirectory links such as `https://github.com/NadilNSK/jeepcafe/tree/main/the-jeep-cafe`).
+2. Upload one or more project screenshots (stored directly in the existing `project-media` Supabase Storage bucket).
+3. Click **Generate Project Details with AI** to inspect real repository manifests/source files and screenshots with Gemini structured JSON output validated by Zod.
+4. Review the `VERIFIED`, `INFERRED`, and `NEEDS REVIEW` evidence summary, edit any populated field, and click **Save as Draft** or **Publish Project**.
+
 ## Contact form
 
 The Contact Me form submits to the Vercel serverless endpoint `api/contact.js` (`/api/contact`), which delivers emails via the Resend Node.js SDK to `nadilnandinuuni@gmail.com` with the visitor's email set as `Reply-To`.

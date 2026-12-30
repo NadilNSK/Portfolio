@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { ChartNoAxesCombined, Code2, ShieldAlert } from 'lucide-react';
+import { ChartNoAxesCombined, Code2, ShieldAlert, Sparkles } from 'lucide-react';
 import {
   ALLOWED_IMAGE_MIME_TYPES,
   ANALYTICS_TECH_SUGGESTIONS,
@@ -13,6 +13,9 @@ import {
   validateImageFile,
 } from '../../lib/projectSchema';
 import { deleteProjectImageByUrl, uploadProjectImage } from '../../lib/projectsApi';
+import { buildPopulatedProjectForm, detectExistingFormEdits } from '../../lib/aiProjectApi';
+import AIProjectGenerator from './AIProjectGenerator';
+import AIReviewSummary, { EvidenceStatusBadge } from './AIReviewSummary';
 import TagListEditor from './TagListEditor';
 import KeyMetricsEditor from './KeyMetricsEditor';
 import FindingsEditor from './FindingsEditor';
@@ -78,6 +81,9 @@ export default function ProjectForm({
   const [submitError, setSubmitError] = useState('');
   const [uploadState, setUploadState] = useState({ busy: false, error: '', message: '' });
   const [savingStatus, setSavingStatus] = useState('');
+  const [manuallyEditedFields, setManuallyEditedFields] = useState(() => new Set());
+  const [aiResult, setAiResult] = useState(null); // { generated, analysisSummary }
+  const [showAiOnEdit, setShowAiOnEdit] = useState(false);
 
   const thumbInputRef = useRef(null);
   const galleryInputRef = useRef(null);
@@ -87,9 +93,23 @@ export default function ProjectForm({
   const isAnalytics = form.projectType === PROJECT_TYPES.DATA_ANALYTICS;
   const availableCategories = useMemo(() => getCategoriesForType(form.projectType), [form.projectType]);
   const computedSlug = useMemo(() => slugifyTitle(form.slug || form.title), [form.slug, form.title]);
+  const existingEditedFields = useMemo(
+    () => detectExistingFormEdits(form, manuallyEditedFields),
+    [form, manuallyEditedFields],
+  );
+
+  const markFieldEdited = (key) => {
+    setManuallyEditedFields((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
 
   const setField = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
+    markFieldEdited(key);
     if (fieldErrors[key]) {
       setFieldErrors((prev) => {
         const next = { ...prev };
@@ -110,8 +130,81 @@ export default function ProjectForm({
       projectType: normalized,
       category: currentInNext ? prev.category : nextCategories[0],
     }));
+    markFieldEdited('projectType');
     setCustomCategory(false);
     setFieldErrors({});
+  };
+
+  const handleTrackAiUpload = (publicUrl) => {
+    if (publicUrl) {
+      sessionUploadsRef.current.add(publicUrl);
+    }
+  };
+
+  const handleReleaseAiUpload = async (urlToRemove) => {
+    if (!urlToRemove) return;
+    setForm((prev) => {
+      const remaining = prev.screenshotItems.filter((item) => item.url !== urlToRemove);
+      return {
+        ...prev,
+        screenshotItems: remaining,
+        screenshots: remaining.map((item) => item.url),
+        thumbnailUrl: prev.thumbnailUrl === urlToRemove ? (remaining[0]?.url || '') : prev.thumbnailUrl,
+      };
+    });
+
+    if (sessionUploadsRef.current.has(urlToRemove)) {
+      sessionUploadsRef.current.delete(urlToRemove);
+      try {
+        await deleteProjectImageByUrl(urlToRemove);
+      } catch {
+        // Ignore storage removal errors if already removed
+      }
+    }
+  };
+
+  const handleApplyAiGenerated = (generated, analysisSummary, { mode = 'replace' } = {}) => {
+    const mapped = buildPopulatedProjectForm(form, generated, {
+      mode,
+      editedFields: manuallyEditedFields,
+    });
+    setForm(mapped.form);
+    setCustomCategory(mapped.customCategory);
+    setFieldErrors({});
+    setSubmitError('');
+    setAiResult({ generated, analysisSummary });
+    if (mode === 'replace') {
+      setManuallyEditedFields(new Set());
+    }
+  };
+
+  const handleToggleAiFeature = (featureText, shouldAdd) => {
+    const clean = String(featureText || '').trim();
+    if (!clean) return;
+    const exists = form.keyFeatures.some((item) => item.toLowerCase() === clean.toLowerCase());
+    if (shouldAdd && !exists) {
+      setField('keyFeatures', [...form.keyFeatures, clean]);
+    } else if (!shouldAdd && exists) {
+      setField(
+        'keyFeatures',
+        form.keyFeatures.filter((item) => item.toLowerCase() !== clean.toLowerCase()),
+      );
+    }
+  };
+
+  const handleToggleAiTech = (fieldKey, techName, shouldAdd) => {
+    const clean = String(techName || '').trim();
+    if (!clean) return;
+    const currentList = Array.isArray(form[fieldKey]) ? form[fieldKey] : [];
+    const exists = currentList.some((item) => item.toLowerCase() === clean.toLowerCase());
+    if (shouldAdd && !exists) {
+      setField(fieldKey, [...currentList, clean]);
+    } else if (!shouldAdd && exists) {
+      setField(
+        fieldKey,
+        currentList.filter((item) => item.toLowerCase() !== clean.toLowerCase()),
+      );
+    }
   };
 
   const handleCategorySelect = (value) => {
@@ -341,6 +434,56 @@ export default function ProjectForm({
         </div>
       )}
 
+      {!isEditing ? (
+        <AIProjectGenerator
+          projectType={form.projectType}
+          initialGithubUrl={form.githubUrl}
+          existingEditedFields={existingEditedFields}
+          onTrackSessionUpload={handleTrackAiUpload}
+          onReleaseSessionUpload={handleReleaseAiUpload}
+          onApplyGenerated={handleApplyAiGenerated}
+          disabled={isBusy}
+        />
+      ) : (
+        <div className="admin-ai-edit-toggle-bar">
+          <button
+            type="button"
+            className="admin-btn admin-btn--secondary admin-btn--sm"
+            onClick={() => setShowAiOnEdit((prev) => !prev)}
+            aria-expanded={showAiOnEdit}
+          >
+            <Sparkles size={15} aria-hidden="true" />
+            {showAiOnEdit ? 'Hide AI Project Generator' : 'Re-analyze with AI Project Generator'}
+          </button>
+          <span className="admin-field-hint">
+            Optional: regenerate project details from GitHub &amp; screenshots with overwrite confirmation.
+          </span>
+        </div>
+      )}
+
+      {isEditing && showAiOnEdit && (
+        <AIProjectGenerator
+          projectType={form.projectType}
+          initialGithubUrl={form.githubUrl}
+          existingEditedFields={existingEditedFields}
+          onTrackSessionUpload={handleTrackAiUpload}
+          onReleaseSessionUpload={handleReleaseAiUpload}
+          onApplyGenerated={handleApplyAiGenerated}
+          disabled={isBusy}
+        />
+      )}
+
+      {aiResult && (
+        <AIReviewSummary
+          generated={aiResult.generated}
+          analysisSummary={aiResult.analysisSummary}
+          form={form}
+          onToggleFeature={handleToggleAiFeature}
+          onToggleTech={handleToggleAiTech}
+          onDismiss={() => setAiResult(null)}
+        />
+      )}
+
       <form
         className="admin-project-form"
         onSubmit={(e) => {
@@ -394,7 +537,12 @@ export default function ProjectForm({
 
         {/* Section 1: Basic Information */}
         <div className="admin-form-section">
-          <h3>1. {isAnalytics ? 'Basic Information' : 'Project Identity'}</h3>
+          <div className="admin-section-heading-row">
+            <h3>1. {isAnalytics ? 'Basic Information' : 'Project Identity'}</h3>
+            {aiResult?.generated?.fieldReview?.projectIdentityStatus && (
+              <EvidenceStatusBadge status={aiResult.generated.fieldReview.projectIdentityStatus} />
+            )}
+          </div>
           <div className="admin-form-grid">
             <div className="admin-field">
               <label htmlFor="proj-title">Project Title *</label>
@@ -781,7 +929,16 @@ export default function ProjectForm({
         ) : (
           <>
             <div className="admin-form-section">
-              <h3>3. Key Implemented Features</h3>
+              <div className="admin-section-heading-row">
+                <h3>3. Key Implemented Features</h3>
+                {aiResult && (
+                  <EvidenceStatusBadge
+                    status={
+                      aiResult.analysisSummary.verifiedFeaturesCount > 0 ? 'VERIFIED' : 'NEEDS_REVIEW'
+                    }
+                  />
+                )}
+              </div>
               <TagListEditor
                 id="proj-features"
                 label="Key Features"
@@ -794,7 +951,12 @@ export default function ProjectForm({
             </div>
 
             <div className="admin-form-section">
-              <h3>4. Technology Stack</h3>
+              <div className="admin-section-heading-row">
+                <h3>4. Technology Stack</h3>
+                {aiResult?.generated?.fieldReview?.techStackStatus && (
+                  <EvidenceStatusBadge status={aiResult.generated.fieldReview.techStackStatus} />
+                )}
+              </div>
               <p className="admin-field-hint">Type technologies separated by commas or press Enter after each one.</p>
               <div className="admin-form-grid">
                 <TagListEditor
@@ -832,7 +994,12 @@ export default function ProjectForm({
 
         {/* Final Section: Links, Optional Public Embed, & Visibility */}
         <div className="admin-form-section">
-          <h3>{isAnalytics ? '7. Links, Optional Public Embed & Visibility' : '5. Links & Visibility'}</h3>
+          <div className="admin-section-heading-row">
+            <h3>{isAnalytics ? '7. Links, Optional Public Embed & Visibility' : '5. Links & Visibility'}</h3>
+            {aiResult?.generated?.liveDemoStatus && aiResult.generated.liveDemoStatus !== 'NONE' && (
+              <EvidenceStatusBadge status={aiResult.generated.liveDemoStatus} />
+            )}
+          </div>
           <div className="admin-form-grid">
             <div className="admin-field">
               <label htmlFor="proj-github">GitHub Repository URL</label>
